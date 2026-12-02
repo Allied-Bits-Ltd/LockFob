@@ -65,5 +65,27 @@ public sealed partial class AsyncReaderWriterLock
         /// otherwise does nothing.
         /// </summary>
         public void Dispose() => _owner?.ReleaseWrite(_token);
+
+        /// <summary>
+        /// Atomically converts this write acquisition into a read acquisition: no other writer can acquire the
+        /// lock in between. Queued read requests at the head of the queue are then granted together with it; a
+        /// queued write request (and everything behind it) keeps waiting.
+        /// </summary>
+        /// <returns>
+        /// A new <see cref="ReadReleaser"/> for the read acquisition; dispose it to release read access.
+        /// </returns>
+        /// <remarks>
+        /// After a successful call this releaser (and every copy of it) is stale: disposing it does nothing, and
+        /// calling this method on it again throws. Queued requests granted by the downgrade are completed before
+        /// this method returns; their continuations run asynchronously.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// This releaser is a default releaser, or its write acquisition was already released or downgraded. The
+        /// lock's state is not changed.
+        /// </exception>
+        public ReadReleaser DowngradeToRead() =>
+            _owner is null
+                ? throw new InvalidOperationException("A default write releaser does not represent a write acquisition.")
+                : _owner.DowngradeWrite(_token);
     }
 }

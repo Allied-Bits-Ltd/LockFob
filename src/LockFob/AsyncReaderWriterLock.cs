@@ -71,10 +71,34 @@ public sealed partial class AsyncReaderWriterLock
         RwMode Mode { get; }
 
         /// <summary>
+        /// Gets the waiter's <see cref="Waiter{T}.Armed"/> flag. Read only under the lock (the grantor captures
+        /// it when dequeuing and passes it to <see cref="CompleteGranted"/>).
+        /// </summary>
+        bool IsArmed { get; }
+
+        /// <summary>
         /// Completes a request that was dequeued and granted under the lock with <paramref name="token"/>.
         /// Called only after leaving the lock.
         /// </summary>
-        void CompleteGranted(ulong token);
+        /// <param name="token">The token of the acquisition the request now holds.</param>
+        /// <param name="armed">
+        /// The waiter's <see cref="Waiter{T}.Armed"/> flag, captured under the lock when it was dequeued: if
+        /// set, this call disarms it.
+        /// </param>
+        void CompleteGranted(ulong token, bool armed);
+    }
+
+    /// <summary>A request dequeued and granted under the lock, to be completed after leaving it.</summary>
+    internal readonly struct Grant(IRwWaiter waiter, ulong token, bool armed)
+    {
+        /// <summary>Gets the granted request.</summary>
+        public IRwWaiter Waiter { get; } = waiter;
+
+        /// <summary>Gets the token of its acquisition.</summary>
+        public ulong Token { get; } = token;
+
+        /// <summary>Gets its <see cref="Waiter{T}.Armed"/> flag, captured under the lock.</summary>
+        public bool Armed { get; } = armed;
     }
 
     /// <summary>Gets a value indicating whether at least one reader holds the lock.</summary>
@@ -356,16 +380,16 @@ public sealed partial class AsyncReaderWriterLock
     }
 
     /// <summary>Completes the grants collected under the lock. Call only after leaving the lock.</summary>
-    private static void CompleteGrants(List<(IRwWaiter Waiter, ulong Token)>? granted)
+    private static void CompleteGrants(List<Grant>? granted)
     {
         if (granted is null)
         {
             return;
         }
 
-        foreach (var (waiter, token) in granted)
+        foreach (var grant in granted)
         {
-            waiter.CompleteGranted(token);
+            grant.Waiter.CompleteGranted(grant.Token, grant.Armed);
         }
     }
 
@@ -464,7 +488,7 @@ public sealed partial class AsyncReaderWriterLock
             // Not armed. Withdraw the waiter; a synchronous cancellation callback may already have removed
             // (and cancelled) it, or a concurrent release may already have granted it.
             bool removed;
-            List<(IRwWaiter Waiter, ulong Token)>? granted = null;
+            List<Grant>? granted = null;
             lock (_sync)
             {
                 removed = _queue.Remove(waiter);
@@ -493,7 +517,7 @@ public sealed partial class AsyncReaderWriterLock
     /// <summary>Releases a read acquisition; a stale, repeated or zero token changes nothing.</summary>
     private void ReleaseRead(ulong token)
     {
-        List<(IRwWaiter Waiter, ulong Token)>? granted;
+        List<Grant>? granted;
         lock (_sync)
         {
             if (token == 0 || !_readTokens.Remove(token))
@@ -510,7 +534,7 @@ public sealed partial class AsyncReaderWriterLock
     /// <summary>Releases a write acquisition; a stale, repeated or zero token changes nothing.</summary>
     private void ReleaseWrite(ulong token)
     {
-        List<(IRwWaiter Waiter, ulong Token)>? granted;
+        List<Grant>? granted;
         lock (_sync)
         {
             if (token == 0 || token != _writeToken)
@@ -523,6 +547,36 @@ public sealed partial class AsyncReaderWriterLock
         }
 
         CompleteGrants(granted);
+    }
+
+    /// <summary>
+    /// Atomically converts the write acquisition <paramref name="token"/> into a new read acquisition, then
+    /// grants the queue head while compatible (readers at the head enter; a writer stays queued).
+    /// </summary>
+    /// <exception cref="InvalidOperationException"><paramref name="token"/> is not the active write acquisition.</exception>
+    private ReadReleaser DowngradeWrite(ulong token)
+    {
+        ulong readToken;
+        List<Grant>? granted;
+        lock (_sync)
+        {
+            if (token == 0 || token != _writeToken)
+            {
+                throw new InvalidOperationException("The write releaser does not represent the active write acquisition (it is default, released or already downgraded).");
+            }
+
+            // Extension point: a write acquisition obtained by upgrading an upgradeable read cannot be
+            // downgraded; once upgrades exist, detect that here and throw InvalidOperationException before
+            // changing any state.
+
+            // No other holder can exist while write-held, so the new read token is compatible.
+            _writeToken = 0;
+            readToken = EnterLocked(RwMode.Read);
+            granted = CollectGrantsLocked();
+        }
+
+        CompleteGrants(granted);
+        return new ReadReleaser(this, readToken);
     }
 
     /// <summary>
@@ -579,12 +633,14 @@ public sealed partial class AsyncReaderWriterLock
     /// granted). Run after every release and every waiter removal. Caller holds <see cref="_sync"/> and
     /// completes <paramref name="granted"/> only after leaving it.
     /// </summary>
-    private void GrantLocked(List<(IRwWaiter Waiter, ulong Token)> granted)
+    private void GrantLocked(List<Grant> granted)
     {
         while (_queue.Head is { } head && CanEnterLocked(head.Mode))
         {
             _ = _queue.Dequeue();
-            granted.Add((head, EnterLocked(head.Mode)));
+
+            // Capture Armed here, under the lock, so completion never depends on reading it later.
+            granted.Add(new Grant(head, EnterLocked(head.Mode), head.IsArmed));
         }
     }
 
@@ -592,14 +648,14 @@ public sealed partial class AsyncReaderWriterLock
     /// Runs <see cref="GrantLocked"/>, allocating the result list only when the head can be granted.
     /// Returns <see langword="null"/> if nothing was granted. Caller holds <see cref="_sync"/>.
     /// </summary>
-    private List<(IRwWaiter Waiter, ulong Token)>? CollectGrantsLocked()
+    private List<Grant>? CollectGrantsLocked()
     {
         if (_queue.Head is not { } head || !CanEnterLocked(head.Mode))
         {
             return null;
         }
 
-        var granted = new List<(IRwWaiter Waiter, ulong Token)>();
+        var granted = new List<Grant>();
         GrantLocked(granted);
         return granted;
     }
@@ -617,13 +673,11 @@ public sealed partial class AsyncReaderWriterLock
 
         public abstract RwMode Mode { get; }
 
-        /// <remarks>Keep in sync with AsyncLock.Release (complete first, then disarm).</remarks>
-        public void CompleteGranted(ulong token)
-        {
-            // Armed is stable here: it is set only under the owner's lock while the waiter is queued, and the
-            // grantor dequeued it under that lock before calling this.
-            bool armed = Armed;
+        public bool IsArmed => Armed;
 
+        /// <remarks>Keep in sync with AsyncLock.Release (complete first, then disarm).</remarks>
+        public void CompleteGranted(ulong token, bool armed)
+        {
             TestHooks.Hit(HookPoint.BeforeComplete, this);
 
             // Complete first, then disarm: ownership is delivered even if disarming misbehaves. A cancellation
@@ -642,7 +696,7 @@ public sealed partial class AsyncReaderWriterLock
         {
             bool removed;
             bool armed;
-            List<(IRwWaiter Waiter, ulong Token)>? granted = null;
+            List<Grant>? granted = null;
             lock (_owner._sync)
             {
                 removed = _owner._queue.Remove(this);

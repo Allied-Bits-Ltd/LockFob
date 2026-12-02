@@ -174,9 +174,17 @@ public class AsyncReaderWriterLockTests
         IDisposable[] current = [holder];
         while (true)
         {
-            foreach (var r in current)
+            // Nothing new may complete until the batch's last holder is released.
+            for (int j = 0; j < current.Length; j++)
             {
-                r.Dispose();
+                current[j].Dispose();
+                if (j < current.Length - 1)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        Assert.False(!done[i] && tasks[i].IsCompleted, $"request {i} completed before its batch's predecessors were all released");
+                    }
+                }
             }
 
             var batch = new List<int>();
@@ -205,6 +213,133 @@ public class AsyncReaderWriterLockTests
         }
 
         Assert.Equal(expected, actual);
+        Assert.False(l.IsReadHeld);
+        Assert.False(l.IsWriteHeld);
+        Assert.Equal(0, l.QueuedCount);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(42)]
+    [InlineData(1234)]
+    public async Task W3_GrantOrder_InterleavedArrivals_MatchesModel(int seed)
+    {
+        var rnd = new Random(seed);
+        var l = new AsyncReaderWriterLock();
+
+        // Model: holders, and a FIFO queue granted from the head while compatible. An arrival enters at once
+        // only if the queue is empty and it is compatible (no barging).
+        var isWrite = new List<bool>();
+        var tasks = new List<Task>();
+        var queue = new List<int>();
+        var holders = new List<int>();
+        var granted = new HashSet<int>();
+        var releasers = new Dictionary<int, IDisposable>();
+        int modelReaders = 0;
+        bool modelWriter = false;
+
+        bool CanEnter(bool write) => write ? !modelWriter && modelReaders == 0 : !modelWriter;
+
+        void Enter(int i)
+        {
+            if (isWrite[i])
+            {
+                modelWriter = true;
+            }
+            else
+            {
+                modelReaders++;
+            }
+
+            holders.Add(i);
+            granted.Add(i);
+        }
+
+        void Leave(int i)
+        {
+            if (isWrite[i])
+            {
+                modelWriter = false;
+            }
+            else
+            {
+                modelReaders--;
+            }
+
+            _ = holders.Remove(i);
+        }
+
+        void GrantModel()
+        {
+            while (queue.Count > 0 && CanEnter(isWrite[queue[0]]))
+            {
+                Enter(queue[0]);
+                queue.RemoveAt(0);
+            }
+        }
+
+        async Task CheckAsync(int step)
+        {
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                Assert.True(granted.Contains(i) == tasks[i].IsCompleted, $"step {step}: request {i} model granted={granted.Contains(i)}, actual completed={tasks[i].IsCompleted}");
+                if (granted.Contains(i) && holders.Contains(i) && !releasers.ContainsKey(i))
+                {
+                    releasers[i] = tasks[i] is Task<AsyncReaderWriterLock.WriteReleaser> wt
+                        ? await wt
+                        : await (Task<AsyncReaderWriterLock.ReadReleaser>)tasks[i];
+                }
+            }
+
+            Assert.Equal(queue.Count, l.QueuedCount);
+            Assert.Equal(modelReaders, l.CurrentReadCount);
+            Assert.Equal(modelWriter, l.IsWriteHeld);
+        }
+
+        for (int step = 0; step < 1500; step++)
+        {
+            if (holders.Count == 0 || rnd.Next(2) == 0)
+            {
+                int i = tasks.Count;
+                bool write = rnd.Next(3) == 0;
+                isWrite.Add(write);
+                tasks.Add(write ? l.WriteLockAsync().AsTask() : l.ReadLockAsync().AsTask());
+                if (queue.Count == 0 && CanEnter(write))
+                {
+                    Enter(i);
+                }
+                else
+                {
+                    queue.Add(i);
+                }
+            }
+            else
+            {
+                // A non-empty queue implies its head conflicts with a holder, so holders is non-empty here.
+                int i = holders[rnd.Next(holders.Count)];
+                Leave(i);
+                releasers[i].Dispose();
+                _ = releasers.Remove(i);
+                GrantModel();
+            }
+
+            await CheckAsync(step);
+        }
+
+        // Drain.
+        while (holders.Count > 0)
+        {
+            int i = holders[0];
+            Leave(i);
+            releasers[i].Dispose();
+            _ = releasers.Remove(i);
+            GrantModel();
+            await CheckAsync(-1);
+        }
+
+        Assert.Empty(queue);
         Assert.False(l.IsReadHeld);
         Assert.False(l.IsWriteHeld);
         Assert.Equal(0, l.QueuedCount);
@@ -391,7 +526,7 @@ public class AsyncReaderWriterLockTests
     }
 
     [Fact]
-    public async Task CreateTimerThrows_QueuedWriterWithdrawn_ReadersBehindUnaffected()
+    public async Task CreateTimerThrows_WriterWithdrawn_NothingLeftQueued()
     {
         var time = new ThrowingTimeProvider();
         var l = new AsyncReaderWriterLock(time);
