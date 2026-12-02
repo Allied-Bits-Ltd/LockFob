@@ -11,6 +11,12 @@ public sealed class CoyoteTests
 {
     private const int Iterations = 100;
 
+    /// <summary>Guard: the Deliberate_Bug test only proves the TEST assembly is controlled. Coyote's rewriter adds an
+    /// assembly reference to Microsoft.Coyote to every assembly it rewrites; the unrewritten LockFob.dll has none.</summary>
+    [Fact]
+    public void LockFob_Assembly_IsRewritten() =>
+        Assert.Contains(typeof(AsyncLock).Assembly.GetReferencedAssemblies(), a => a.Name == "Microsoft.Coyote");
+
     [Fact]
     public void Mutex_ForkJoin_NoOverlap() => Run(Scenarios.MutexForkJoin);
 
@@ -30,6 +36,7 @@ public sealed class CoyoteTests
     }
 
     private static readonly Configuration Config = Configuration.Create()
+            .WithTelemetryEnabled(false)
             .WithTestingIterations(Iterations)
             .WithMaxSchedulingSteps(2000)
             .WithVerbosityEnabled(Environment.GetEnvironmentVariable("COYOTE_VERBOSE") == "1" ? Microsoft.Coyote.Logging.VerbosityLevel.Debug : Microsoft.Coyote.Logging.VerbosityLevel.None)

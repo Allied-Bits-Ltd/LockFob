@@ -27,6 +27,7 @@
     </ItemGroup>
     <Copy SourceFiles="@(_LockFobRef)" DestinationFolder="$(OutDir)" />
     <Copy SourceFiles="@(IntermediateAssembly->'%(FullPath)')" DestinationFolder="$(OutDir)" />
+    <Exec Command="dotnet tool restore" WorkingDirectory="$(MSBuildThisFileDirectory)..\.." />
     <Exec Command="dotnet coyote rewrite &quot;$(TargetDir)LockFob.dll&quot;" WorkingDirectory="$(MSBuildThisFileDirectory)..\.." EnvironmentVariables="COYOTE_CLI_TELEMETRY_OPTOUT=1" />
     <Exec Command="dotnet coyote rewrite &quot;$(TargetDir)$(TargetFileName)&quot;" WorkingDirectory="$(MSBuildThisFileDirectory)..\.." EnvironmentVariables="COYOTE_CLI_TELEMETRY_OPTOUT=1" />
   </Target>
