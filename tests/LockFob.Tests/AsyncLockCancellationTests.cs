@@ -16,7 +16,7 @@ public class AsyncLockCancellationTests
     [Fact]
     public async Task LockAsync_Timeout_ThrowsTimeoutException()
     {
-        var time = new FakeTimeProvider();
+        var time = new HookedTimeProvider();
         var l = new AsyncLock(time);
         var holder = await l.LockAsync();
 
@@ -24,10 +24,12 @@ public class AsyncLockCancellationTests
         Assert.False(waiter.IsCompleted);
         Assert.Equal(1, l.QueuedCount);
 
-        time.Advance(TimeSpan.FromSeconds(1));
+        time.Inner.Advance(TimeSpan.FromSeconds(1));
 
         await Assert.ThrowsAsync<TimeoutException>(() => waiter);
         Assert.Equal(0, l.QueuedCount);
+        Assert.Equal(1, time.TimersCreated);
+        Assert.Equal(1, time.TimerDisposeCalls);
         Assert.True(l.IsHeld);
         holder.Dispose();
         Assert.False(l.IsHeld);
@@ -55,7 +57,7 @@ public class AsyncLockCancellationTests
     [Fact]
     public async Task TryLockAsync_GrantedBeforeTimeout_ReturnsAcquired()
     {
-        var time = new FakeTimeProvider();
+        var time = new HookedTimeProvider();
         var l = new AsyncLock(time);
         var holder = await l.LockAsync();
 
@@ -64,9 +66,11 @@ public class AsyncLockCancellationTests
 
         var r = await waiter;
         Assert.True(r.IsAcquired);
+        Assert.Equal(1, time.TimersCreated);
+        Assert.Equal(1, time.TimerDisposeCalls);
 
         // The timer was disarmed on hand-off: firing time later changes nothing.
-        time.Advance(TimeSpan.FromSeconds(5));
+        time.Inner.Advance(TimeSpan.FromSeconds(5));
         Assert.True(l.IsHeld);
         r.Dispose();
         Assert.False(l.IsHeld);
@@ -196,7 +200,7 @@ public class AsyncLockCancellationTests
     [Fact]
     public async Task Cancel_WhileQueuedWithTimeout_ThrowsOce_AndDisarmsTimer()
     {
-        var time = new FakeTimeProvider();
+        var time = new HookedTimeProvider();
         var l = new AsyncLock(time);
         var holder = await l.LockAsync();
         using var cts = new CancellationTokenSource();
@@ -206,7 +210,9 @@ public class AsyncLockCancellationTests
 
         var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter);
         Assert.Equal(cts.Token, ex.CancellationToken);
-        time.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, time.TimersCreated);
+        Assert.Equal(1, time.TimerDisposeCalls);
+        time.Inner.Advance(TimeSpan.FromSeconds(5));
         Assert.Equal(0, l.QueuedCount);
         holder.Dispose();
         Assert.False(l.IsHeld);
@@ -242,10 +248,14 @@ public class AsyncLockCancellationTests
         using var cts = new CancellationTokenSource();
         _ = l.LockAsync(cts.Token).AsTask();
 
+        Assert.Equal(1, l.QueuedCount);
         cts.Cancel();
-        holder.Dispose();
 
+        // Removed by the cancellation callback itself, before anyone awaits it or releases the lock.
         Assert.Equal(0, l.QueuedCount);
+
+        holder.Dispose();
+        Assert.False(l.IsHeld);
         Assert.True(l.TryLock(out var r));
         r.Dispose();
     }
@@ -319,6 +329,10 @@ public class AsyncLockCancellationTests
         }
 
         TestContext.Current.TestOutputHelper?.WriteLine($"seed={seed} acquired={acquired} cancelled={cancelled}");
+
+        // Both outcomes must have occurred, or the race was never actually exercised.
+        Assert.True(acquired > 0, $"No grant won: seed={seed} cancelled={cancelled}");
+        Assert.True(cancelled > 0, $"No cancellation won: seed={seed} acquired={acquired}");
     }
 
     [Fact]
@@ -336,9 +350,19 @@ public class AsyncLockCancellationTests
             var holder = await l.LockAsync();
             var waiter = l.LockAsync(TimeSpan.FromSeconds(1)).AsTask();
             int spin = rng.Next(0, 64);
+            bool releaseFirst = rng.Next(2) == 0;
 
-            var a = Task.Run(() => holder.Dispose());
-            var b = Task.Run(() => { Thread.SpinWait(spin); time.Advance(TimeSpan.FromSeconds(1)); });
+            Task a, b;
+            if (releaseFirst)
+            {
+                a = Task.Run(() => holder.Dispose());
+                b = Task.Run(() => { Thread.SpinWait(spin); time.Advance(TimeSpan.FromSeconds(1)); });
+            }
+            else
+            {
+                a = Task.Run(() => { Thread.SpinWait(spin); time.Advance(TimeSpan.FromSeconds(1)); });
+                b = Task.Run(() => holder.Dispose());
+            }
 
             var all = Task.WhenAll(a, b, waiter.ContinueWith(static _ => { }, TaskScheduler.Default));
             Assert.True(await TestUtil.CompletesWithin(all, s_generous), $"Hang: seed={seed} iteration={i}");
@@ -362,6 +386,10 @@ public class AsyncLockCancellationTests
         }
 
         TestContext.Current.TestOutputHelper?.WriteLine($"seed={seed} acquired={acquired} timedOut={timedOut}");
+
+        // Both outcomes must have occurred, or the race was never actually exercised.
+        Assert.True(acquired > 0, $"No grant won: seed={seed} timedOut={timedOut}");
+        Assert.True(timedOut > 0, $"No timeout won: seed={seed} acquired={acquired}");
     }
 
     [Fact]
@@ -441,6 +469,7 @@ public class AsyncLockCancellationTests
 
         await Assert.ThrowsAsync<TimeoutException>(() => waiter);
         Assert.Equal(0, l.QueuedCount);
+        Assert.Equal(1, time.TimerDisposeCalls);
         holder.Dispose();
         Assert.False(l.IsHeld);
     }
@@ -516,11 +545,11 @@ public class AsyncLockCancellationTests
             }
 
             Interlocked.Increment(ref _timersCreated);
-            var inner = Inner.CreateTimer(callback, state, dueTime, period);
-            return ThrowOnTimerDispose ? new ThrowingTimer(inner, this) : inner;
+            return new CountingTimer(Inner.CreateTimer(callback, state, dueTime, period), this);
         }
 
-        private sealed class ThrowingTimer(ITimer inner, HookedTimeProvider owner) : ITimer
+        /// <summary>Counts <c>Dispose</c> calls; throws from <c>Dispose</c> when the owner says so.</summary>
+        private sealed class CountingTimer(ITimer inner, HookedTimeProvider owner) : ITimer
         {
             public bool Change(TimeSpan dueTime, TimeSpan period) => inner.Change(dueTime, period);
 
@@ -528,7 +557,10 @@ public class AsyncLockCancellationTests
             {
                 Interlocked.Increment(ref owner._timerDisposeCalls);
                 inner.Dispose();
-                throw new InvalidOperationException("ITimer.Dispose failed (test).");
+                if (owner.ThrowOnTimerDispose)
+                {
+                    throw new InvalidOperationException("ITimer.Dispose failed (test).");
+                }
             }
 
             public ValueTask DisposeAsync()

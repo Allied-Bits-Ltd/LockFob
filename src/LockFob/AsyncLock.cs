@@ -279,7 +279,9 @@ public sealed class AsyncLock
     }
 
     /// <summary>
-    /// Releases a lock acquired through <see cref="LockAsync(CancellationToken)"/> or <see cref="TryLock"/>.
+    /// Releases a lock acquired through <see cref="LockAsync(CancellationToken)"/>,
+    /// <see cref="LockAsync(TimeSpan, CancellationToken)"/>, <see cref="TryLockAsync(TimeSpan, CancellationToken)"/>
+    /// or <see cref="TryLock"/>.
     /// </summary>
     /// <remarks>
     /// Each releaser carries the token of the acquisition it represents. Disposing it releases the lock only
