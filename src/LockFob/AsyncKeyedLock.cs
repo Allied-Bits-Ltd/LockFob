@@ -159,8 +159,10 @@ public sealed class AsyncKeyedLock<TKey>
                 }
             }
 
-            // Help remove the retired entry, then retry with a fresh one.
-            RemoveExact(entry);
+            // Help remove the retired entry, then retry with a fresh one. Remove by the key this call looked up
+            // (not entry.Key): with a comparer that breaks its contract, entry.Key might not find the entry that
+            // this very lookup returned, and the loop would never make progress.
+            RemoveExact(key, entry);
         }
     }
 
@@ -204,8 +206,10 @@ public sealed class AsyncKeyedLock<TKey>
                 }
             }
 
-            // Help remove the retired entry, then retry with a fresh one.
-            RemoveExact(entry);
+            // Help remove the retired entry, then retry with a fresh one. Remove by the key this call looked up
+            // (not entry.Key): with a comparer that breaks its contract, entry.Key might not find the entry that
+            // this very lookup returned, and the loop would never make progress.
+            RemoveExact(key, entry);
         }
 
         TestHooks.Hit(HookPoint.AfterEnqueue, waiter);
@@ -233,6 +237,7 @@ public sealed class AsyncKeyedLock<TKey>
         {
             // Not armed. Withdraw the waiter; a synchronous cancellation callback may already have removed
             // (and cancelled) it, or a concurrent release may already have granted it.
+            // Keep in sync with AsyncLock.Arm (plus the exit of the waiter's entry reference).
             bool removed;
             bool retired = false;
             lock (entry.State.Sync)
@@ -263,6 +268,7 @@ public sealed class AsyncKeyedLock<TKey>
         }
     }
 
+    // Keep in sync with AsyncLock.Release (plus reference counting and retirement of the entry).
     private void Release(Entry entry, ulong token)
     {
         Waiter<Releaser>? granted;
@@ -329,18 +335,28 @@ public sealed class AsyncKeyedLock<TKey>
     }
 
     /// <summary>
-    /// Removes <paramref name="entry"/> from the map only if the map still maps its key to this very entry.
-    /// Never call while holding an entry lock. The comparer may throw.
+    /// Removes <paramref name="entry"/> from the map only if the map still maps <paramref name="key"/> to this
+    /// very entry. Never call while holding an entry lock. The comparer may throw.
     /// </summary>
-    private void RemoveExact(Entry entry)
+    private void RemoveExact(TKey key, Entry entry)
     {
         TestHooks.Hit(HookPoint.KeyedBeforeRemove, entry);
+        _ = TryRemoveExactCore(key, entry);
+    }
+
+    /// <summary>
+    /// The map operation behind <see cref="RemoveExact"/> and <see cref="RemoveRetiredNoThrow"/>. Returns false if
+    /// the map no longer maps <paramref name="key"/> to <paramref name="entry"/> (someone already helped remove
+    /// it). The comparer may throw.
+    /// </summary>
+    private bool TryRemoveExactCore(TKey key, Entry entry)
+    {
 #if NET
-        _ = _map.TryRemove(KeyValuePair.Create(entry.Key, entry));
+        return _map.TryRemove(KeyValuePair.Create(key, entry));
 #else
         // Compares values with EqualityComparer<Entry>.Default; Entry does not override Equals, so this is
         // reference equality.
-        _ = ((ICollection<KeyValuePair<TKey, Entry>>)_map).Remove(new KeyValuePair<TKey, Entry>(entry.Key, entry));
+        return ((ICollection<KeyValuePair<TKey, Entry>>)_map).Remove(new KeyValuePair<TKey, Entry>(key, entry));
 #endif
     }
 
@@ -351,9 +367,12 @@ public sealed class AsyncKeyedLock<TKey>
     /// </summary>
     private void RemoveRetiredNoThrow(Entry entry)
     {
+        TestHooks.Hit(HookPoint.KeyedBeforeRemove, entry);
         try
         {
-            RemoveExact(entry);
+            // Exit paths remove by entry.Key (the key the entry was created for). A false result means someone
+            // already helped remove the retired entry, which is fine.
+            _ = TryRemoveExactCore(entry.Key, entry);
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch
@@ -433,6 +452,7 @@ public sealed class AsyncKeyedLock<TKey>
 
         internal Entry Entry { get; }
 
+        // Keep in sync with AsyncLock.LockWaiter.Abort (plus the exit of the waiter's entry reference).
         internal override void Abort(AbortReason reason, bool fromCancellationCallback)
         {
             bool removed;
@@ -461,7 +481,7 @@ public sealed class AsyncKeyedLock<TKey>
                 _owner.RemoveRetiredNoThrow(Entry);
             }
 
-            TestHooks.Hit(HookPoint.BeforeComplete, this);
+            TestHooks.Hit(HookPoint.BeforeAbortComplete, this);
 
             // Complete first, then disarm (same order as Release).
             if (reason == AbortReason.Canceled)

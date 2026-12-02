@@ -241,6 +241,7 @@ public sealed class AsyncLock
         {
             // Not armed. Withdraw the waiter; a synchronous cancellation callback may already have removed
             // (and cancelled) it, or a concurrent release may already have granted it.
+            // Keep in sync with AsyncKeyedLock<TKey>.Arm.
             bool removed;
             lock (_state.Sync)
             {
@@ -261,6 +262,7 @@ public sealed class AsyncLock
         }
     }
 
+    // Keep in sync with AsyncKeyedLock<TKey>.Release.
     private void Release(ulong token)
     {
         Waiter<Releaser>? granted;
@@ -328,6 +330,7 @@ public sealed class AsyncLock
             _owner = owner;
         }
 
+        // Keep in sync with AsyncKeyedLock<TKey>.KeyedWaiter.Abort.
         internal override void Abort(AbortReason reason, bool fromCancellationCallback)
         {
 #if LOCKFOB_TEST_HOOKS
@@ -347,7 +350,7 @@ public sealed class AsyncLock
                 return;
             }
 
-            TestHooks.Hit(HookPoint.BeforeComplete, this);
+            TestHooks.Hit(HookPoint.BeforeAbortComplete, this);
 
             // Complete first, then disarm (same order as Release).
             if (reason == AbortReason.Canceled)

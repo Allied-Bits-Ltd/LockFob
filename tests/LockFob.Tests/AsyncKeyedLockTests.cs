@@ -5,6 +5,9 @@
 // path (nothing is armed) from a cancellable one, and passing TestContext's token would change that.
 #pragma warning disable xUnit1051
 
+using System.Collections.Concurrent;
+using System.Reflection;
+
 namespace LockFob.Tests;
 
 public class AsyncKeyedLockTests
@@ -244,6 +247,60 @@ public class AsyncKeyedLockTests
     }
 
     [Fact]
+    public async Task ComparerEqualsThrows_OnBucketCollision_PropagatesAndLeavesState()
+    {
+        var l = new AsyncKeyedLock<string>(new CollidingThrowingEqualsComparer());
+        var fine = await l.LockAsync("fine");
+        Assert.Equal(1, l.Count);
+
+        // Every key hashes alike, so looking up "boom" must compare it with "fine", and Equals throws.
+        Assert.Throws<InvalidOperationException>(() => { _ = l.LockAsync("boom").AsTask(); });
+        Assert.Equal(1, l.Count);
+
+        Assert.True(l.IsHeld("fine"));
+        var w = l.LockAsync("fine").AsTask();
+        Assert.False(w.IsCompleted);
+        fine.Dispose();
+        Assert.True(await TestUtil.CompletesWithin(w, s_generous));
+        (await w).Dispose();
+        Assert.Equal(0, l.Count);
+    }
+
+    [Fact]
+    public async Task ComparerThrowsDuringReleaseRemoval_Swallowed_RetiredEntryNotJoinable()
+    {
+        var comparer = new ArmedThrowingComparer();
+        var l = new AsyncKeyedLock<string>(comparer);
+        var r = await l.LockAsync("k");
+        var original = PeekEntry(l, "k");
+        Assert.NotNull(original);
+
+        // The release retires the entry; removing it from the map calls the comparer, which throws. The
+        // release path must swallow that (ruling R10) and leave the retired entry behind.
+        comparer.ThrowOnNextCall = true;
+        r.Dispose();
+        Assert.False(comparer.ThrowOnNextCall);
+        Assert.Equal(1, l.Count);
+        Assert.Same(original, PeekEntry(l, "k"));
+        Assert.True(original!.Retired);
+        Assert.False(l.IsHeld("k"));
+
+        // The next acquisition must not join the retired entry: it removes it and creates a fresh one.
+        var t = l.LockAsync("k");
+        Assert.True(t.IsCompletedSuccessfully);
+        var again = await t;
+        Assert.Equal(1, l.Count);
+        var fresh = PeekEntry(l, "k");
+        Assert.NotNull(fresh);
+        Assert.NotSame(original, fresh);
+        Assert.False(fresh!.Retired);
+        Assert.True(l.IsHeld("k"));
+
+        again.Dispose();
+        Assert.Equal(0, l.Count);
+    }
+
+    [Fact]
     public async Task LockAsync_PreCanceled_ThrowsWithoutCreatingEntry()
     {
         var l = new AsyncKeyedLock<string>();
@@ -381,6 +438,61 @@ public class AsyncKeyedLockTests
         public bool Equals(int x, int y) => x == y;
 
         public int GetHashCode(int obj) => 0;
+    }
+
+    /// <summary>Reads the map entry for <paramref name="key"/> (white-box; the map is private).</summary>
+    private static AsyncKeyedLock<string>.Entry? PeekEntry(AsyncKeyedLock<string> l, string key)
+    {
+        var field = typeof(AsyncKeyedLock<string>).GetField("_map", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var map = (ConcurrentDictionary<string, AsyncKeyedLock<string>.Entry>)field.GetValue(l)!;
+        return map.TryGetValue(key, out var entry) ? entry : null;
+    }
+
+    private sealed class CollidingThrowingEqualsComparer : IEqualityComparer<string>
+    {
+        public bool Equals(string? x, string? y)
+        {
+            if (x == "boom" || y == "boom")
+            {
+                throw new InvalidOperationException("Equals boom");
+            }
+
+            return string.Equals(x, y, StringComparison.Ordinal);
+        }
+
+        public int GetHashCode(string obj) => 0;
+    }
+
+    /// <summary>Ordinal comparer that throws from the first call (of either method) after being armed.</summary>
+    private sealed class ArmedThrowingComparer : IEqualityComparer<string>
+    {
+        private int _throwOnNextCall;
+
+        public bool ThrowOnNextCall
+        {
+            get => Volatile.Read(ref _throwOnNextCall) != 0;
+            set => Volatile.Write(ref _throwOnNextCall, value ? 1 : 0);
+        }
+
+        public bool Equals(string? x, string? y)
+        {
+            ThrowIfArmed();
+            return string.Equals(x, y, StringComparison.Ordinal);
+        }
+
+        public int GetHashCode(string obj)
+        {
+            ThrowIfArmed();
+            return StringComparer.Ordinal.GetHashCode(obj);
+        }
+
+        private void ThrowIfArmed()
+        {
+            if (Interlocked.Exchange(ref _throwOnNextCall, 0) != 0)
+            {
+                throw new InvalidOperationException("armed comparer");
+            }
+        }
     }
 
     private sealed class ThrowingComparer : IEqualityComparer<string>

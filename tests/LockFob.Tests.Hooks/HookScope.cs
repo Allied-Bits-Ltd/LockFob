@@ -1,6 +1,7 @@
 // Copyright (c) Allied Bits Ltd.
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 
+using System.Runtime.ExceptionServices;
 using LockFob.Internal;
 
 namespace LockFob.Tests.Hooks;
@@ -13,7 +14,9 @@ namespace LockFob.Tests.Hooks;
 /// The handler is process-wide static state, so only one scope may be active at a time and tests that use
 /// it must not run in parallel (see <see cref="NonParallelHookTests"/> and <c>xunit.runner.json</c>). The action
 /// runs synchronously on the thread that hit the hook point; the library never hits a hook while holding
-/// its internal lock, so the action may call back into the lock under test.
+/// its internal lock, so the action may call back into the lock under test. An exception thrown by the action
+/// (e.g. a failed assertion) is caught so it cannot escape into the library and wedge it mid-operation; it is
+/// stored and rethrown from <see cref="Dispose"/>.
 /// </remarks>
 internal sealed class HookScope : IDisposable
 {
@@ -22,6 +25,7 @@ internal sealed class HookScope : IDisposable
     private readonly Action _action;
     private readonly Action<HookPoint, object?> _handler;
     private int _fired;
+    private ExceptionDispatchInfo? _actionException;
 
     private HookScope(HookPoint point, Func<object?, bool> when, Action action)
     {
@@ -53,11 +57,14 @@ internal sealed class HookScope : IDisposable
         return scope;
     }
 
-    /// <summary>Removes the handler installed by this scope.</summary>
+    /// <summary>Removes the handler installed by this scope, then rethrows any exception the action threw.</summary>
     public void Dispose()
     {
         // Only remove our own handler (Dispose twice, or after another scope took over, is harmless).
         Interlocked.CompareExchange(ref TestHooks.Handler, null, _handler);
+
+        // Rethrow once: a second Dispose (or one during unwinding after the first rethrow) does nothing.
+        Interlocked.Exchange(ref _actionException, null)?.Throw();
     }
 
     private void Handle(HookPoint point, object? subject)
@@ -71,7 +78,16 @@ internal sealed class HookScope : IDisposable
 
         if (Interlocked.Exchange(ref _fired, 1) == 0)
         {
-            _action();
+            try
+            {
+                _action();
+            }
+#pragma warning disable CA1031 // Do not catch general exception types: rethrown from Dispose.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                _actionException = ExceptionDispatchInfo.Capture(ex);
+            }
         }
     }
 }

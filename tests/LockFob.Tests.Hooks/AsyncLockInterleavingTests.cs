@@ -93,14 +93,18 @@ public class AsyncLockInterleavingTests
         var waiter = l.LockAsync(cts.Token).AsTask();
         Assert.False(waiter.IsCompleted);
         Assert.Equal(1, l.QueuedCount);
+        int abortsBefore = AsyncLock.AbortCount;
 
         using (var hook = HookScope.On(HookPoint.BeforeComplete, _ => true, cts.Cancel))
         {
             // The release has already dequeued the (armed) waiter when the token is canceled: the
-            // cancellation callback finds it gone and does nothing, and the grant is delivered.
+            // cancellation callback still runs (Abort is entered once), finds it gone and does nothing, and
+            // the grant is delivered.
             holder.Dispose();
             Assert.True(hook.Fired);
         }
+
+        Assert.Equal(1, AsyncLock.AbortCount - abortsBefore);
 
         var releaser = await waiter;
         Assert.True(releaser.IsAcquired);
@@ -119,9 +123,18 @@ public class AsyncLockInterleavingTests
         Assert.NotSame(hookedAssembly, shippedAssembly);
         Assert.Equal("LockFob", shippedAssembly.GetName().Name);
 
-        var shippedHooks = shippedAssembly.GetType("LockFob.Internal.TestHooks", throwOnError: true)!;
-        Assert.Null(shippedHooks.GetField("Handler", AllDeclared));
-        Assert.Empty(CallSitesOf(shippedAssembly, shippedHooks.GetMethod("Hit", AllDeclared)!));
+        // The shipped build may drop the hooks type or its Hit method entirely (e.g. trimmed); that is the
+        // strongest form of "absent". Only when they are present do the field and call-site checks apply.
+        var shippedHooks = shippedAssembly.GetType("LockFob.Internal.TestHooks", throwOnError: false);
+        if (shippedHooks is not null)
+        {
+            Assert.Null(shippedHooks.GetField("Handler", AllDeclared));
+            var shippedHit = shippedHooks.GetMethod("Hit", AllDeclared);
+            if (shippedHit is not null)
+            {
+                Assert.Empty(CallSitesOf(shippedAssembly, shippedHit));
+            }
+        }
 
         // Positive control: the same checks see the hooks in the hooked build, so the scan itself works.
         var hookedHooks = typeof(TestHooks);

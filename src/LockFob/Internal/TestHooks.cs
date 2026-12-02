@@ -11,7 +11,11 @@ internal enum HookPoint
     AfterEnqueue,
     BeforeArm,
     AfterArm,
+    /// <summary>A waiter has been dequeued for a grant and is about to be completed with ownership.</summary>
     BeforeComplete,
+
+    /// <summary>A waiter has been dequeued by cancellation or timeout and is about to be completed.</summary>
+    BeforeAbortComplete,
     KeyedAfterLookup,
     KeyedBeforeRemove,
     ScopeBeforeRelease,
