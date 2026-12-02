@@ -21,5 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\LockFob\LockFob.csproj" />
     <Using Include="Xunit" />
+    <!-- Same SyncLock alias as the library (Lock on net9+, object elsewhere) so tests can build owners. -->
+    <Compile Include="..\..\src\LockFob\Internal\SyncLock.cs" Link="Internal\SyncLock.cs" />
   </ItemGroup>
 </Project>
