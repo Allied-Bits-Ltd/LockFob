@@ -60,9 +60,9 @@ internal abstract class Waiter<T> : TaskCompletionSource<T>, IWaiterNode
 
     /// <summary>
     /// Abandons the wait. Called never under the owner's lock. The implementation takes the owner's
-    /// lock, removes the waiter if still queued, and — only if it removed it — calls
+    /// lock, removes the waiter if still queued, and — only if it removed it — completes the task and then calls
     /// <see cref="WaitArming.Disarm{T}"/> (when <see cref="Armed"/> was set), passing
-    /// <paramref name="fromCancellationCallback"/> through unchanged, and completes the task. It may
+    /// <paramref name="fromCancellationCallback"/> through unchanged (complete before disarm: ruling R9). It may
     /// be invoked after the waiter was already granted or removed; it must then do nothing.
     /// </summary>
     /// <param name="reason">Why the wait is abandoned.</param>

@@ -1,6 +1,7 @@
 // Copyright (c) Allied Bits Ltd.
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 
+using System.Diagnostics.CodeAnalysis;
 using LockFob.Internal;
 
 namespace LockFob;
@@ -60,33 +61,95 @@ public sealed class AsyncLock
     /// <paramref name="cancellationToken"/> was canceled before the lock was acquired (also when it is already
     /// canceled on entry, even if the lock is free).
     /// </exception>
-    public ValueTask<Releaser> LockAsync(CancellationToken cancellationToken = default)
+    [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = "API shape fixed by the design; the overloads differ in their first required parameter (CancellationToken vs TimeSpan), so no call is ambiguous.")]
+    public ValueTask<Releaser> LockAsync(CancellationToken cancellationToken = default) =>
+        AcquireAsync(Timeout.InfiniteTimeSpan, throwOnTimeout: true, cancellationToken);
+
+    /// <summary>
+    /// Acquires the lock asynchronously, waiting in FIFO order if it is held, and fails with
+    /// <see cref="TimeoutException"/> if it is not acquired within <paramref name="timeout"/>.
+    /// </summary>
+    /// <param name="timeout">
+    /// How long to wait: <see cref="Timeout.InfiniteTimeSpan"/> to wait indefinitely, <see cref="TimeSpan.Zero"/>
+    /// to try only once (failing immediately, without queuing, if the lock is not free), or a value up to
+    /// 4294967294 milliseconds. Measured with the lock's <see cref="TimeProvider"/>.
+    /// </param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>
+    /// A task that completes with a <see cref="Releaser"/> once the lock is acquired; dispose the releaser to
+    /// release the lock. Completes synchronously when the lock is free and no one is waiting.
+    /// </returns>
+    /// <remarks>
+    /// <para>If the lock is handed to this caller at the same moment the timeout elapses or the token is
+    /// canceled, exactly one outcome wins: either the task completes with an acquired releaser (which the caller
+    /// then owns and must dispose) or it fails and the caller never held the lock.</para>
+    /// <para>A waiting call creates its timeout timer with the lock's <see cref="TimeProvider"/> before
+    /// returning. If the time provider throws, the exception propagates synchronously from this call (not
+    /// through the returned task) and no waiter is left queued.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="timeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or greater
+    /// than 4294967294 milliseconds. Thrown synchronously, before any other check and without changing state.
+    /// </exception>
+    /// <exception cref="TimeoutException">The lock was not acquired within <paramref name="timeout"/>.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before the lock was acquired (also when it is already
+    /// canceled on entry, even if the lock is free).
+    /// </exception>
+    [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = "See LockAsync(CancellationToken).")]
+    public ValueTask<Releaser> LockAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
     {
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return new ValueTask<Releaser>(Task.FromCanceled<Releaser>(cancellationToken));
-        }
+        Validation.ThrowIfInvalidTimeout(timeout, nameof(timeout));
+        return AcquireAsync(timeout, throwOnTimeout: true, cancellationToken);
+    }
 
-        LockWaiter waiter;
-        lock (_state.Sync)
+    /// <summary>
+    /// Tries to acquire the lock asynchronously, waiting in FIFO order for at most <paramref name="timeout"/>
+    /// if it is held.
+    /// </summary>
+    /// <param name="timeout">
+    /// How long to wait: <see cref="Timeout.InfiniteTimeSpan"/> to wait indefinitely, <see cref="TimeSpan.Zero"/>
+    /// to try only once (completing immediately, without queuing, if the lock is not free), or a value up to
+    /// 4294967294 milliseconds. Measured with the lock's <see cref="TimeProvider"/>.
+    /// </param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>
+    /// A task that completes with an acquired <see cref="Releaser"/> once the lock is acquired, or with a
+    /// releaser whose <see cref="Releaser.IsAcquired"/> is <see langword="false"/> if the timeout elapsed first.
+    /// Completes synchronously when the lock is free and no one is waiting.
+    /// </returns>
+    /// <remarks>
+    /// <para>If the lock is handed to this caller at the same moment the timeout elapses or the token is
+    /// canceled, exactly one outcome wins: either the task completes with an acquired releaser (which the caller
+    /// then owns and must dispose) or the caller never held the lock.</para>
+    /// <para>A waiting call creates its timeout timer with the lock's <see cref="TimeProvider"/> before
+    /// returning. If the time provider throws, the exception propagates synchronously from this call (not
+    /// through the returned task) and no waiter is left queued.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="timeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or greater
+    /// than 4294967294 milliseconds. Thrown synchronously, before any other check and without changing state.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before the lock was acquired (also when it is already
+    /// canceled on entry, even if the lock is free).
+    /// </exception>
+    public ValueTask<Releaser> TryLockAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        Validation.ThrowIfInvalidTimeout(timeout, nameof(timeout));
+        return AcquireAsync(timeout, throwOnTimeout: false, cancellationToken);
+    }
+
+    /// <summary>Gets the number of queued acquisitions (diagnostic snapshot, taken under the lock).</summary>
+    internal int QueuedCount
+    {
+        get
         {
-            if (_state.TryAcquireLocked(out ulong token))
+            lock (_state.Sync)
             {
-                return new ValueTask<Releaser>(new Releaser(this, token));
+                return _state.Queue.Count;
             }
-
-            waiter = new LockWaiter(this);
-            _state.Queue.Enqueue(waiter);
         }
-
-        TestHooks.Hit(HookPoint.AfterEnqueue, waiter);
-
-        if (cancellationToken.CanBeCanceled)
-        {
-            Arm(waiter, Timeout.InfiniteTimeSpan, cancellationToken);
-        }
-
-        return new ValueTask<Releaser>(waiter.Task);
     }
 
     /// <summary>Acquires the lock only if it is free and no one is waiting for it.</summary>
@@ -108,6 +171,50 @@ public sealed class AsyncLock
 
         releaser = default;
         return false;
+    }
+
+    /// <summary>
+    /// Shared acquisition path; <paramref name="timeout"/> is already validated. Order of checks: canceled
+    /// token, fast path, zero timeout (fails without a waiter or timer), then enqueue and arm.
+    /// </summary>
+    private ValueTask<Releaser> AcquireAsync(TimeSpan timeout, bool throwOnTimeout, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new ValueTask<Releaser>(Task.FromCanceled<Releaser>(cancellationToken));
+        }
+
+        LockWaiter? waiter = null;
+        lock (_state.Sync)
+        {
+            if (_state.TryAcquireLocked(out ulong token))
+            {
+                return new ValueTask<Releaser>(new Releaser(this, token));
+            }
+
+            if (timeout != TimeSpan.Zero)
+            {
+                waiter = new LockWaiter(this) { ThrowOnTimeout = throwOnTimeout };
+                _state.Queue.Enqueue(waiter);
+            }
+        }
+
+        if (waiter is null)
+        {
+            // Zero timeout and the lock is not available: fail immediately.
+            return throwOnTimeout
+                ? new ValueTask<Releaser>(Task.FromException<Releaser>(new TimeoutException()))
+                : default;
+        }
+
+        TestHooks.Hit(HookPoint.AfterEnqueue, waiter);
+
+        if (cancellationToken.CanBeCanceled || timeout != Timeout.InfiniteTimeSpan)
+        {
+            Arm(waiter, timeout, cancellationToken);
+        }
+
+        return new ValueTask<Releaser>(waiter.Task);
     }
 
     /// <summary>
@@ -161,12 +268,14 @@ public sealed class AsyncLock
 
         TestHooks.Hit(HookPoint.BeforeComplete, granted);
 
+        // Complete first, then disarm: ownership is delivered even if disarming misbehaves. A cancellation or
+        // timeout callback that fires in between finds the waiter dequeued and does nothing.
+        granted.TrySetResult(new Releaser(this, grantedToken));
+
         if (armed)
         {
             WaitArming.Disarm(granted, fromCancellationCallback: false);
         }
-
-        granted.TrySetResult(new Releaser(this, grantedToken));
     }
 
     /// <summary>
@@ -223,11 +332,7 @@ public sealed class AsyncLock
                 return;
             }
 
-            if (armed)
-            {
-                WaitArming.Disarm(this, fromCancellationCallback);
-            }
-
+            // Complete first, then disarm (same order as Release).
             if (reason == AbortReason.Canceled)
             {
                 TrySetCanceled(Token);
@@ -239,6 +344,11 @@ public sealed class AsyncLock
             else
             {
                 TrySetResult(default);
+            }
+
+            if (armed)
+            {
+                WaitArming.Disarm(this, fromCancellationCallback);
             }
         }
     }

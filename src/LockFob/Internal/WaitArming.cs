@@ -152,7 +152,23 @@ internal static class WaitArming
 
         var timer = w.Timer;
         w.Timer = null;
-        timer?.Dispose();
+        if (timer is not null)
+        {
+            try
+            {
+                timer.Dispose();
+            }
+#pragma warning disable CA1031 // Do not catch general exception types
+            catch
+#pragma warning restore CA1031
+            {
+                // ITimer comes from a user-supplied TimeProvider. Disarm runs on the release path, which must
+                // never throw (I-5), and after the waiter has already been completed; letting a misbehaving
+                // TimeProvider's exception escape here would fail a release that already handed off ownership
+                // (or wedge the lock). The worst outcome of swallowing is a timer that later fires and finds the
+                // waiter already completed and dequeued, which is a no-op.
+            }
+        }
     }
 
     /// <summary>Per-T cached callbacks (one delegate pair per closed waiter type, created once).</summary>
