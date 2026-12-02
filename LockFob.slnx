@@ -1,8 +1,10 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/LockFob/LockFob.csproj" />
+    <Project Path="src/LockFob.Hooked/LockFob.Hooked.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/LockFob.Tests/LockFob.Tests.csproj" />
+    <Project Path="tests/LockFob.Tests.Hooks/LockFob.Tests.Hooks.csproj" />
   </Folder>
 </Solution>

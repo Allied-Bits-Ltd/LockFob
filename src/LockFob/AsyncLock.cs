@@ -152,6 +152,16 @@ public sealed class AsyncLock
         }
     }
 
+#if LOCKFOB_TEST_HOOKS
+    private static int s_abortCount;
+
+    /// <summary>
+    /// Gets the number of times <see cref="LockWaiter.Abort"/> has been entered, across all instances
+    /// (hooked test builds only; tests that read it must not run in parallel).
+    /// </summary>
+    internal static int AbortCount => Volatile.Read(ref s_abortCount);
+#endif
+
     /// <summary>Acquires the lock only if it is free and no one is waiting for it.</summary>
     /// <param name="releaser">
     /// On success, the releaser to dispose to release the lock; otherwise a default releaser whose
@@ -320,6 +330,9 @@ public sealed class AsyncLock
 
         internal override void Abort(AbortReason reason, bool fromCancellationCallback)
         {
+#if LOCKFOB_TEST_HOOKS
+            Interlocked.Increment(ref s_abortCount);
+#endif
             bool removed;
             bool armed;
             lock (_owner._state.Sync)
@@ -333,6 +346,8 @@ public sealed class AsyncLock
                 // Already granted or aborted by someone else.
                 return;
             }
+
+            TestHooks.Hit(HookPoint.BeforeComplete, this);
 
             // Complete first, then disarm (same order as Release).
             if (reason == AbortReason.Canceled)

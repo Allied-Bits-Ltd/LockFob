@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test-only build of the LockFob sources with LOCKFOB_TEST_HOOKS defined, so TestHooks.Hit call sites
+       survive and tests can inject interleavings. Never packed or shipped. -->
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <AssemblyName>LockFob.Hooked</AssemblyName>
+    <RootNamespace>LockFob</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <DefineConstants>$(DefineConstants);LOCKFOB_TEST_HOOKS</DefineConstants>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../LockFob/**/*.cs" Exclude="../LockFob/obj/**;../LockFob/bin/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LockFob.Tests" />
+    <InternalsVisibleTo Include="LockFob.Tests.Hooks" />
+    <InternalsVisibleTo Include="LockFob.Benchmarks" />
+  </ItemGroup>
+</Project>
