@@ -39,8 +39,8 @@ internal sealed class KeyedDriver : DriverBase
         switch (op.Kind)
         {
             case Acquire:
-                // B carries both the key (low bits) and the timeout choice.
-                DoAcquire(VariantOf(op.A), op.B % KeyedModel.Keys, op.B / KeyedModel.Keys);
+                // B carries both the key (low bits; key 0 half the time, so its queue grows) and the timeout choice.
+                DoAcquire(VariantOf(op.A), (op.B % 8) < KeyedModel.Keys ? 0 : op.B % KeyedModel.Keys, op.B / 8);
                 break;
             case Release:
                 DoRelease(op.A);
@@ -58,6 +58,8 @@ internal sealed class KeyedDriver : DriverBase
                 throw new ArgumentOutOfRangeException(nameof(op));
         }
     }
+
+    protected override int CurrentMaxQueue => _model.PerKey.Max(m => m.Waiters.Count);
 
     protected override void OnAborted(Request r) =>
         Expect(_model.PerKey[r.Slot].Remove(r.Id), "aborted request not queued in model: " + r);

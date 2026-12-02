@@ -95,6 +95,8 @@ internal sealed class MutexDriver : DriverBase
         }
     }
 
+    protected override int CurrentMaxQueue => _model.Waiters.Count;
+
     protected override void OnAborted(Request r) => Expect(_model.Remove(r.Id), "aborted request not queued in model: " + r);
 
     protected override void CheckSnapshot()

@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 
 #if NET
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using CsCheck;
@@ -17,7 +18,7 @@ namespace LockFob.Tests.Properties;
 /// match the model. A failure is shrunk by CsCheck; its message contains the seed to replay it
 /// (<c>Sample(..., seed: "...")</c> or the <c>CsCheck_Seed</c> environment variable) and the op trace.
 /// </summary>
-public class PropertyTests
+public class PropertyTests(ITestOutputHelper output)
 {
     // 2,000 sequences of 1-200 ops per property, as in the plan; each property runs in a few seconds.
     private const int Iterations = 2_000;
@@ -39,56 +40,107 @@ public class PropertyTests
     [Fact]
     public void Mutex_MatchesModel()
     {
+        var stats = new CoverageStats();
         OpsGen(
                 (6, MutexDriver.Acquire),
-                (4, MutexDriver.Release),
+                (2, MutexDriver.Release),
                 (1, MutexDriver.StaleRelease),
                 (2, MutexDriver.Cancel),
-                (2, MutexDriver.Advance))
-            .Sample(ops => new MutexDriver().Run(ops), iter: Iterations, print: Print);
+                (1, MutexDriver.Advance))
+            .Sample(ops => stats.Record(new MutexDriver(), ops), iter: Iterations, print: Print);
+        stats.Print(output);
     }
 
     [Fact]
     public void Keyed_MatchesModel()
     {
+        var stats = new CoverageStats();
         OpsGen(
                 (6, KeyedDriver.Acquire),
-                (4, KeyedDriver.Release),
+                (2, KeyedDriver.Release),
                 (1, KeyedDriver.StaleRelease),
                 (2, KeyedDriver.Cancel),
-                (2, KeyedDriver.Advance))
-            .Sample(ops => new KeyedDriver().Run(ops), iter: Iterations, print: Print);
+                (1, KeyedDriver.Advance))
+            .Sample(ops => stats.Record(new KeyedDriver(), ops), iter: Iterations, print: Print);
+        stats.Print(output);
     }
 
     [Fact]
     public void ReaderWriter_MatchesModel()
     {
+        var stats = new CoverageStats();
         OpsGen(
                 (4, RwDriver.AcquireRead),
-                (2, RwDriver.AcquireUpgradeable),
-                (2, RwDriver.AcquireWrite),
-                (3, RwDriver.ReleaseRead),
-                (2, RwDriver.ReleaseWrite),
-                (2, RwDriver.ReleaseUpgradeable),
+                (3, RwDriver.AcquireUpgradeable),
+                (3, RwDriver.AcquireWrite),
+                (2, RwDriver.ReleaseRead),
+                (1, RwDriver.ReleaseWrite),
+                (1, RwDriver.ReleaseUpgradeable),
                 (1, RwDriver.Downgrade),
-                (2, RwDriver.Upgrade),
+                (3, RwDriver.Upgrade),
                 (2, RwDriver.Cancel),
-                (2, RwDriver.Advance),
+                (1, RwDriver.Advance),
                 (1, RwDriver.StaleRelease))
-            .Sample(ops => new RwDriver().Run(ops), iter: Iterations, print: Print);
+            .Sample(ops => stats.Record(new RwDriver(), ops), iter: Iterations, print: Print);
+        stats.Print(output);
     }
 
     [Fact]
     public void Reentrant_MatchesModel()
     {
+        var stats = new CoverageStats();
         OpsGen(
                 (3, ReentrantDriver.AcquireRoot),
-                (5, ReentrantDriver.AcquireNested),
-                (5, ReentrantDriver.Dispose),
+                (6, ReentrantDriver.AcquireNested),
+                (3, ReentrantDriver.Dispose),
                 (2, ReentrantDriver.Cancel),
-                (2, ReentrantDriver.Advance))
-            .Sample(ops => new ReentrantDriver().Run(ops), iter: Iterations, print: Print);
+                (1, ReentrantDriver.Advance))
+            .Sample(ops => stats.Record(new ReentrantDriver(), ops), iter: Iterations, print: Print);
+        stats.Print(output);
     }
+}
+
+/// <summary>
+/// Per-sequence coverage counters (max single-queue depth, pending upgrades, timeouts), reported as
+/// distributions in the test output. Informational only: never asserted, so they cannot flake.
+/// </summary>
+internal sealed class CoverageStats
+{
+    private readonly ConcurrentDictionary<string, int> _counts = new();
+    private int _sequences;
+
+    public void Record(DriverBase driver, Op[] ops)
+    {
+        driver.Run(ops);
+        _ = Interlocked.Increment(ref _sequences);
+        Count("max queue depth " + Bucket(driver.MaxQueueDepth));
+        Count("timeouts " + Bucket(driver.TimedOutCount));
+        if (driver is RwDriver rw)
+        {
+            Count("pending upgrades " + Bucket(rw.PendingUpgrades));
+        }
+    }
+
+    public void Print(ITestOutputHelper output)
+    {
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{_sequences} sequences"));
+        foreach (KeyValuePair<string, int> kv in _counts.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{kv.Key}: {kv.Value} ({100.0 * kv.Value / Math.Max(1, _sequences):F1}%)"));
+        }
+    }
+
+    private static string Bucket(int n) => n switch
+    {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        <= 5 => "3-5",
+        <= 10 => "6-10",
+        _ => "11+",
+    };
+
+    private void Count(string key) => _counts.AddOrUpdate(key, 1, (_, v) => v + 1);
 }
 
 /// <summary>One generated op: <see cref="Kind"/> selects the operation, <see cref="A"/> and <see cref="B"/> its arguments.</summary>
@@ -180,6 +232,9 @@ internal sealed class Request
 
     public CancellationTokenSource? Cts { get; set; }
 
+    /// <summary>Gets or sets a value indicating whether the model timed this request out.</summary>
+    public bool TimedOut { get; set; }
+
     /// <summary>Gets or sets the model's slot for this request (key, target scope, mode...), driver-specific.</summary>
     public int Slot { get; set; }
 
@@ -256,6 +311,15 @@ internal abstract class DriverBase
 
     protected List<Request> Requests { get; } = [];
 
+    /// <summary>Gets the longest single queue (one key, one node, or the RW queue) seen after any op.</summary>
+    public int MaxQueueDepth { get; private set; }
+
+    /// <summary>Gets the number of requests that timed out (throwing or Try).</summary>
+    public int TimedOutCount => Requests.Count(r => r.TimedOut);
+
+    /// <summary>Gets the current longest single queue of the model.</summary>
+    protected abstract int CurrentMaxQueue { get; }
+
     public void Run(Op[] ops)
     {
         try
@@ -267,6 +331,7 @@ internal abstract class DriverBase
                 _trace.AppendLine();
                 CheckRequests();
                 CheckSnapshot();
+                MaxQueueDepth = Math.Max(MaxQueueDepth, CurrentMaxQueue);
             }
         }
         catch (Exception e)
@@ -320,7 +385,16 @@ internal abstract class DriverBase
 
     protected Request NewRequest(string label, Variant variant, int b)
     {
-        var r = new Request(Requests.Count, label, variant, TimeoutMsFor(b, Requests.Count));
+        Request r = Detached(Requests.Count, label, variant, b);
+        Requests.Add(r);
+        Note(r.ToString());
+        return r;
+    }
+
+    /// <summary>Creates a request (with its token source, canceled for <see cref="Variant.PreCanceled"/>) without tracking it.</summary>
+    protected static Request Detached(int id, string label, Variant variant, int b)
+    {
+        var r = new Request(id, label, variant, TimeoutMsFor(b, id));
         if (variant is Variant.WaitCancelable or Variant.Timeout or Variant.TryTimeout or Variant.PreCanceled)
         {
             r.Cts = new CancellationTokenSource();
@@ -330,8 +404,6 @@ internal abstract class DriverBase
             }
         }
 
-        Requests.Add(r);
-        Note(r.ToString());
         return r;
     }
 
@@ -391,10 +463,25 @@ internal abstract class DriverBase
         return candidates.Count == 0 ? null : candidates[a % candidates.Count];
     }
 
+    /// <summary>
+    /// Picks from the requests matching <paramref name="live"/> three times out of four (when there are any),
+    /// otherwise from those matching <paramref name="any"/>, so dead-handle paths are exercised without
+    /// dominating.
+    /// </summary>
+    protected Request? PickBiased(int a, Func<Request, bool> live, Func<Request, bool> any)
+    {
+        if (a % 4 != 0 && Pick(a / 4, live) is { } r)
+        {
+            return r;
+        }
+
+        return Pick(a, any);
+    }
+
     /// <summary>Cancels the token of a request that has one (pending or not: canceling after a grant is a no-op).</summary>
     protected void CancelOp(int a)
     {
-        Request? r = Pick(a, x => x.Cts is { IsCancellationRequested: false });
+        Request? r = PickBiased(a, x => x.Expected == Outcome.Pending && x.Cts is { IsCancellationRequested: false }, x => x.Cts is { IsCancellationRequested: false });
         if (r is null)
         {
             return;
@@ -424,6 +511,7 @@ internal abstract class DriverBase
             if (r.Expected == Outcome.Pending)
             {
                 r.Expected = r.FailedOutcome;
+                r.TimedOut = true;
                 OnAborted(r);
             }
         }

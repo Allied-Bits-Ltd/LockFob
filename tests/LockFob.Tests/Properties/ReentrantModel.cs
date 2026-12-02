@@ -11,7 +11,7 @@ namespace LockFob.Tests.Properties;
 /// node has at most one active child and a FIFO queue of waiters. A request through a node enters immediately
 /// iff the node has no active child and no queued waiter; otherwise it queues there. Acquiring through a
 /// disposed scope throws <see cref="ObjectDisposedException"/>. Disposing a scope requests its release;
-/// <see cref="Advance"/> grants the head waiter of a node without an active child, or else releases a disposed
+/// <see cref="Settle"/> grants the head waiter of a node without an active child, or else releases a disposed
 /// scope and re-examines its parent (deferred release cascade).
 /// </summary>
 internal sealed class ReentrantModel
@@ -47,7 +47,7 @@ internal sealed class ReentrantModel
         }
 
         scope.Disposed = true;
-        return Advance(scope);
+        return Settle(scope);
     }
 
     /// <summary>Removes a queued waiter of <paramref name="node"/>; returns the grant that caused, if any.</summary>
@@ -58,11 +58,11 @@ internal sealed class ReentrantModel
             throw new InvalidOperationException("Model: removing a request that is not queued.");
         }
 
-        return Advance(node);
+        return Settle(node);
     }
 
     /// <summary>The grant rule and deferred-release cascade (at most one grant).</summary>
-    public (int RequestId, Node Child)? Advance(Node node)
+    public (int RequestId, Node Child)? Settle(Node node)
     {
         while (true)
         {
@@ -134,6 +134,9 @@ internal sealed class ReentrantDriver : DriverBase
     /// <summary>Real scopes by model node id (index 0, the root, is never handed out).</summary>
     private readonly Dictionary<int, ReentrantAsyncLock.Scope> _scopes = [];
 
+    /// <summary>The real root node, captured from the first top-level scope.</summary>
+    private ReentrantAsyncLock.Scope? _rootNode;
+
     /// <summary>Model node created for each granted request id.</summary>
     private readonly Dictionary<int, ReentrantModel.Node> _grantedNode = [];
 
@@ -150,17 +153,17 @@ internal sealed class ReentrantDriver : DriverBase
                 DoAcquire(_model.Root, VariantOf(op.A), op.B);
                 break;
             case AcquireNested:
-                if (_model.Nodes.Count > 1)
+                if (PickScope(op.A) is { } parent)
                 {
-                    // Any scope ever granted, including disposed and released ones (which must throw).
-                    DoAcquire(_model.Nodes[1 + (op.A % (_model.Nodes.Count - 1))], VariantOf(op.B), op.B / 8);
+                    // Mostly live scopes; sometimes disposed or released ones (which must throw).
+                    DoAcquire(parent, VariantOf(op.B), op.B / 8);
                 }
 
                 break;
             case Dispose:
-                if (_model.Nodes.Count > 1)
+                if (PickScope(op.A) is { } scope)
                 {
-                    DoDispose(_model.Nodes[1 + (op.A % (_model.Nodes.Count - 1))]);
+                    DoDispose(scope);
                 }
 
                 break;
@@ -175,6 +178,8 @@ internal sealed class ReentrantDriver : DriverBase
         }
     }
 
+    protected override int CurrentMaxQueue => _model.Nodes.Max(n => n.Queue.Count);
+
     protected override void OnAborted(Request r) => ApplyGrant(_model.Remove(_model.Nodes[r.Slot], r.Id));
 
     protected override void OnGranted(Request r)
@@ -185,6 +190,15 @@ internal sealed class ReentrantDriver : DriverBase
         if (node.Parent!.Id != 0)
         {
             Expect(ReferenceEquals(_scopes[node.Parent.Id], scope.Parent), "parent of " + node);
+        }
+        else
+        {
+            // A top-level scope's parent is the lock's internal root node (Parent is null only for the root node
+            // itself): parentless, never handed out, and the same object for every top-level scope.
+            Expect(scope.Parent is { Parent: null }, "parent of top-level " + node + " is the root node");
+            Expect(!_scopes.Values.Any(s => ReferenceEquals(s, scope.Parent)), "parent of top-level " + node + " is not a handed-out scope");
+            _rootNode ??= scope.Parent;
+            Expect(ReferenceEquals(_rootNode, scope.Parent), "all top-level scopes share the root node");
         }
     }
 
@@ -202,6 +216,19 @@ internal sealed class ReentrantDriver : DriverBase
             int? actualChild = scope.ActiveChild is null ? null : _scopes.Where(s => ReferenceEquals(s.Value, scope.ActiveChild)).Select(s => (int?)s.Key).FirstOrDefault(-1);
             ExpectEqual(node.Child?.Id, actualChild, node + ".ActiveChild");
         }
+    }
+
+    /// <summary>Picks a not-yet-disposed scope three times out of four (when there is one), otherwise any scope.</summary>
+    private ReentrantModel.Node? PickScope(int a)
+    {
+        var all = _model.Nodes.Skip(1).ToList();
+        if (all.Count == 0)
+        {
+            return null;
+        }
+
+        var live = all.Where(n => !n.Disposed).ToList();
+        return a % 4 != 0 && live.Count > 0 ? live[a / 4 % live.Count] : all[a % all.Count];
     }
 
     private void ApplyGrant((int RequestId, ReentrantModel.Node Child)? grant)

@@ -257,6 +257,11 @@ internal sealed class RwDriver : DriverBase
         }
     }
 
+    /// <summary>Gets the number of upgrade requests that had to wait (became pending).</summary>
+    public int PendingUpgrades { get; private set; }
+
+    protected override int CurrentMaxQueue => _model.Queue.Count;
+
     protected override void OnAborted(Request r) => MarkAllGranted(_model.Remove(r.Id));
 
     protected override void CheckSnapshot()
@@ -359,7 +364,10 @@ internal sealed class RwDriver : DriverBase
     private void DoDowngrade(int a)
     {
         // Granted or stale write releasers, plain or upgraded: only an active plain write may downgrade.
-        Request? w = Pick(a, x => (KindOf(x) is RwKind.Write or RwKind.Upgrade) && x.Expected is Outcome.Granted or Outcome.Released);
+        Request? w = PickBiased(
+            a,
+            x => KindOf(x) == RwKind.Write && x.Expected == Outcome.Granted,
+            x => (KindOf(x) is RwKind.Write or RwKind.Upgrade) && x.Expected is Outcome.Granted or Outcome.Released);
         if (w is null)
         {
             return;
@@ -386,7 +394,10 @@ internal sealed class RwDriver : DriverBase
     private void DoUpgrade(int a, Variant variant, int b)
     {
         // Current or stale upgradeable releasers; only the current holder without an upgrade may upgrade.
-        Request? u = Pick(a, x => KindOf(x) == RwKind.Upgradeable && x.Expected is Outcome.Granted or Outcome.Released);
+        Request? u = PickBiased(
+            a,
+            x => KindOf(x) == RwKind.Upgradeable && x.Expected == Outcome.Granted && _model.PendingUpgrade is null && !_model.WriterIsUpgrade,
+            x => KindOf(x) == RwKind.Upgradeable && x.Expected is Outcome.Granted or Outcome.Released);
         if (u is null)
         {
             return;
@@ -396,27 +407,44 @@ internal sealed class RwDriver : DriverBase
         bool valid = u.Expected == Outcome.Granted && _model.PendingUpgrade is null && !_model.WriterIsUpgrade;
         if (!valid)
         {
+            // Same variant and token as a valid upgrade would use: the check precedes cancellation and timeouts.
             Note(string.Create(CultureInfo.InvariantCulture, $"invalid upgrade of {u} ({variant})"));
-            ExpectThrows<InvalidOperationException>(
-                () =>
-                {
-                    if (variant == Variant.Sync)
+            Request probe = Detached(-1, "invalid upgrade", variant, b);
+            try
+            {
+                ExpectThrows<InvalidOperationException>(
+                    () =>
                     {
-                        _ = handle.TryUpgrade(out _);
-                    }
-                    else
-                    {
-                        using var cts = new CancellationTokenSource();
-                        _ = handle.UpgradeAsync(cts.Token).AsTask();
-                    }
-                },
-                "upgrade of " + u);
+                        if (variant == Variant.Sync)
+                        {
+                            _ = handle.TryUpgrade(out _);
+                        }
+                        else
+                        {
+                            _ = Invoke<AsyncReaderWriterLock.WriteReleaser>(probe, handle.UpgradeAsync, handle.UpgradeAsync, handle.TryUpgradeAsync).AsTask();
+                        }
+                    },
+                    "upgrade of " + u);
+            }
+            finally
+            {
+                probe.Cts?.Dispose();
+            }
+
             return;
         }
 
         Request r = NewRequest("Upgrade of #" + u.Id, variant, b);
         r.Slot = (int)RwKind.Upgrade;
-        Admit(r, _model.CanUpgradeNow, () => _model.EnterUpgrade(r.Id), () => _model.SetPendingUpgrade(r.Id));
+        Admit(
+            r,
+            _model.CanUpgradeNow,
+            () => _model.EnterUpgrade(r.Id),
+            () =>
+            {
+                _model.SetPendingUpgrade(r.Id);
+                PendingUpgrades++;
+            });
         if (variant == Variant.Sync)
         {
             r.BindSync(handle.TryUpgrade(out AsyncReaderWriterLock.WriteReleaser write), write);
