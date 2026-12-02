@@ -571,10 +571,13 @@ public sealed partial class AsyncReaderWriterLock
 
             // No other holder can exist while write-held, so the new read token is compatible.
             _writeToken = 0;
+            // Enter as a reader BEFORE the grant computation, so a queued head writer still sees a holder.
             readToken = EnterLocked(RwMode.Read);
             granted = CollectGrantsLocked();
         }
 
+        // The ReadReleaser handoff below relies on CompleteGrants never throwing (I-5): otherwise the new read
+        // acquisition would be held with no releaser to release it.
         CompleteGrants(granted);
         return new ReadReleaser(this, readToken);
     }

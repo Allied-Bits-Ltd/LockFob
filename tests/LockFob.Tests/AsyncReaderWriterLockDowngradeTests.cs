@@ -50,6 +50,39 @@ public class AsyncReaderWriterLockDowngradeTests
     }
 
     [Fact]
+    public async Task Downgrade_WriterAtHead_StaysQueued_NotGrantedBesideDowngradedReader()
+    {
+        var l = new AsyncReaderWriterLock();
+        var w = await l.WriteLockAsync();
+
+        var w2 = l.WriteLockAsync().AsTask();
+        var r3 = l.ReadLockAsync().AsTask();
+        Assert.Equal(2, l.QueuedCount);
+
+        // The read acquisition must exist before the grant computation runs: otherwise the lock would look
+        // free for an instant and the queued head writer would be granted beside the downgraded reader.
+        var downgraded = w.DowngradeToRead();
+
+        Assert.False(l.IsWriteHeld);
+        Assert.Equal(1, l.CurrentReadCount);
+        Assert.False(w2.IsCompleted);
+        Assert.False(r3.IsCompleted);
+        Assert.Equal(2, l.QueuedCount);
+
+        downgraded.Dispose();
+        Assert.Equal(TaskStatus.RanToCompletion, w2.Status);
+        Assert.False(r3.IsCompleted);
+        Assert.True(l.IsWriteHeld);
+        Assert.Equal(0, l.CurrentReadCount);
+
+        (await w2).Dispose();
+        Assert.Equal(TaskStatus.RanToCompletion, r3.Status);
+        (await r3).Dispose();
+        Assert.False(l.IsReadHeld);
+        Assert.Equal(0, l.QueuedCount);
+    }
+
+    [Fact]
     public async Task Downgrade_NoQueue_HoldsOneReadAndAdmitsReaders()
     {
         var l = new AsyncReaderWriterLock();

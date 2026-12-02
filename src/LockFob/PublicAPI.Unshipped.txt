@@ -45,6 +45,6 @@ LockFob.AsyncReaderWriterLock.WriteLockAsync(System.Threading.CancellationToken 
 LockFob.AsyncReaderWriterLock.WriteLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.WriteReleaser>
 LockFob.AsyncReaderWriterLock.WriteReleaser
 LockFob.AsyncReaderWriterLock.WriteReleaser.Dispose() -> void
+LockFob.AsyncReaderWriterLock.WriteReleaser.DowngradeToRead() -> LockFob.AsyncReaderWriterLock.ReadReleaser
 LockFob.AsyncReaderWriterLock.WriteReleaser.IsAcquired.get -> bool
 LockFob.AsyncReaderWriterLock.WriteReleaser.WriteReleaser() -> void
-LockFob.AsyncReaderWriterLock.WriteReleaser.DowngradeToRead() -> LockFob.AsyncReaderWriterLock.ReadReleaser
