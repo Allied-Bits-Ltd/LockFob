@@ -59,10 +59,18 @@ internal abstract class Waiter<T> : TaskCompletionSource<T>, IWaiterNode
     public bool IsQueued { get; set; }
 
     /// <summary>
-    /// Called from the cancellation callback or the timer callback (never under the owner's lock).
-    /// The implementation takes the owner's lock, removes the waiter if still queued, and — only if it
-    /// removed it — disarms (when <see cref="Armed"/> was set) and completes the task. It may be invoked
-    /// after the waiter was already granted or removed; it must then do nothing.
+    /// Abandons the wait. Called never under the owner's lock. The implementation takes the owner's
+    /// lock, removes the waiter if still queued, and — only if it removed it — calls
+    /// <see cref="WaitArming.Disarm{T}"/> (when <see cref="Armed"/> was set), passing
+    /// <paramref name="fromCancellationCallback"/> through unchanged, and completes the task. It may
+    /// be invoked after the waiter was already granted or removed; it must then do nothing.
     /// </summary>
-    internal abstract void Abort(AbortReason reason);
+    /// <param name="reason">Why the wait is abandoned.</param>
+    /// <param name="fromCancellationCallback">
+    /// Who is calling: <c>true</c> only from the waiter's own cancellation-token callback (registered
+    /// by <see cref="WaitArming.Arm{T}"/>, which passes <c>(Canceled, true)</c>); the timeout timer
+    /// passes <c>(TimedOut, false)</c>; any other caller passes <c>false</c>. Never derive it from
+    /// <paramref name="reason"/>.
+    /// </param>
+    internal abstract void Abort(AbortReason reason, bool fromCancellationCallback);
 }

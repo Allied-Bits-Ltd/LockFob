@@ -17,6 +17,8 @@ internal sealed class TestWaiter : Waiter<int>
 {
     private readonly TestOwner _owner;
     private int _abortCount;
+    private int _disarmCount;
+    private int _completionCount;
 
     public TestWaiter(TestOwner owner, int id = 0)
     {
@@ -28,12 +30,20 @@ internal sealed class TestWaiter : Waiter<int>
 
     public int AbortCount => Volatile.Read(ref _abortCount);
 
+    public int DisarmCount => Volatile.Read(ref _disarmCount);
+
+    public int CompletionCount => Volatile.Read(ref _completionCount);
+
     public AbortReason? LastReason { get; private set; }
 
-    internal override void Abort(AbortReason reason)
+    /// <summary>Optional interleaving point: runs inside Abort before the owner's lock is taken.</summary>
+    public Action<AbortReason>? BeforeLock { get; set; }
+
+    internal override void Abort(AbortReason reason, bool fromCancellationCallback)
     {
         Interlocked.Increment(ref _abortCount);
         LastReason = reason;
+        BeforeLock?.Invoke(reason);
 
         bool removed;
         bool armed;
@@ -50,16 +60,14 @@ internal sealed class TestWaiter : Waiter<int>
 
         if (armed)
         {
-            WaitArming.Disarm(this, fromCancellationCallback: reason == AbortReason.Canceled);
+            Interlocked.Increment(ref _disarmCount);
+            WaitArming.Disarm(this, fromCancellationCallback);
         }
 
-        if (reason == AbortReason.Canceled)
+        bool completed = reason == AbortReason.Canceled ? TrySetCanceled(Token) : TrySetResult(-1);
+        if (completed)
         {
-            TrySetCanceled(Token);
-        }
-        else
-        {
-            TrySetResult(-1);
+            Interlocked.Increment(ref _completionCount);
         }
     }
 }

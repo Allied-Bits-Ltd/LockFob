@@ -32,6 +32,13 @@ internal static class WaitArming
     /// takes <paramref name="ownerLock"/>: if the waiter is still queued it is marked
     /// <see cref="Waiter{T}.Armed"/>; otherwise it is disarmed immediately by this call.
     /// </summary>
+    /// <remarks>
+    /// If this method throws (e.g. <c>Register</c> on a disposed source, or the time provider's
+    /// <c>CreateTimer</c>), anything it attached has been detached again and the waiter is NOT armed;
+    /// the owner must then remove the waiter from its queue (under its lock) and complete or fail it
+    /// itself. A cancellation callback may already have aborted the waiter before the throw, so the
+    /// owner's removal must tolerate the waiter no longer being queued.
+    /// </remarks>
     [SuppressMessage("Design", "CA1068:CancellationToken parameters must come last", Justification = "Internal helper; parameter order mirrors the public (ct, timeout) overload shape fixed by the design.")]
     internal static void Arm<T>(Waiter<T> w, SyncLock ownerLock, CancellationToken ct, TimeSpan timeout, TimeProvider time)
     {
@@ -48,18 +55,43 @@ internal static class WaitArming
 
         // Cached static delegates with the waiter itself as state: no per-call allocation besides the
         // registration/timer. The callbacks reference the waiter only until disarmed.
-        if (ct.CanBeCanceled)
+        // ExecutionContext flow is suppressed so neither the registration (netstandard2.0 Register) nor
+        // the timer captures the caller's context (AsyncLocals etc.); Abort does not need it.
+        bool restoreFlow = !ExecutionContext.IsFlowSuppressed();
+        if (restoreFlow)
         {
-#if NET
-            w.Registration = ct.UnsafeRegister(Callbacks<T>.OnCancel, w);
-#else
-            w.Registration = ct.Register(Callbacks<T>.OnCancel, w);
-#endif
+            ExecutionContext.SuppressFlow();
         }
 
-        if (hasTimeout)
+        try
         {
-            w.Timer = time.CreateTimer(Callbacks<T>.OnTimeout, w, timeout, Timeout.InfiniteTimeSpan);
+            if (ct.CanBeCanceled)
+            {
+#if NET
+                w.Registration = ct.UnsafeRegister(Callbacks<T>.OnCancel, w);
+#else
+                w.Registration = ct.Register(Callbacks<T>.OnCancel, w);
+#endif
+            }
+
+            if (hasTimeout)
+            {
+                w.Timer = time.CreateTimer(Callbacks<T>.OnTimeout, w, timeout, Timeout.InfiniteTimeSpan);
+            }
+        }
+        catch
+        {
+            // Armed is still false, so no callback that already ran will disarm: undo whatever was
+            // attached here, then let the owner deal with the (unarmed) waiter.
+            Disarm(w, fromCancellationCallback: false);
+            throw;
+        }
+        finally
+        {
+            if (restoreFlow)
+            {
+                ExecutionContext.RestoreFlow();
+            }
         }
 
         bool disarmNow;
@@ -83,21 +115,24 @@ internal static class WaitArming
     }
 
     /// <summary>
-    /// Detaches the cancellation registration and disposes the timer. Call OUTSIDE the owner's lock,
-    /// exactly once, by whoever the exactly-once rule designates (see type remarks).
+    /// Detaches the cancellation registration and disposes the timer. Must be called outside every lock
+    /// that <see cref="Waiter{T}.Abort"/> can take (in particular the owner's lock), exactly once, by
+    /// whoever the exactly-once rule designates (see type remarks).
     /// </summary>
     /// <param name="w">The waiter.</param>
     /// <param name="fromCancellationCallback">
-    /// True when the caller is running inside <paramref name="w"/>'s own cancellation callback
-    /// (i.e. <see cref="Waiter{T}.Abort"/> with <see cref="AbortReason.Canceled"/>).
+    /// True only when the caller is running inside <paramref name="w"/>'s own cancellation-token
+    /// callback, i.e. it is <see cref="Waiter{T}.Abort"/> invoked with
+    /// <c>fromCancellationCallback: true</c> (passed only by that callback). Never inferred from the
+    /// abort reason.
     /// </param>
     /// <remarks>
     /// On .NET (Core 3.0+) <c>CancellationTokenRegistration.Unregister()</c> is used: it never blocks
     /// and is a harmless no-op if the callback already ran or is running. netstandard2.0 has no
     /// <c>Unregister()</c>, so <c>Dispose()</c> is used there; <c>Dispose()</c> waits for a callback
     /// that is executing concurrently on another thread. That wait is bounded and deadlock-prone only
-    /// if the caller holds a lock the callback needs — which is why Disarm is always called outside
-    /// the owner's lock (the callback, <see cref="Waiter{T}.Abort"/>, takes only that lock). When the
+    /// if the caller holds a lock the callback needs — which is why Disarm must be called outside every
+    /// lock that the callback (<see cref="Waiter{T}.Abort"/>) can take. When the
     /// disarming party IS the cancellation callback, the registration has already fired and is
     /// skipped entirely, so the callback never waits on itself.
     /// </remarks>
@@ -124,9 +159,9 @@ internal static class WaitArming
     private static class Callbacks<T>
     {
         internal static readonly Action<object?> OnCancel =
-            static state => ((Waiter<T>)state!).Abort(AbortReason.Canceled);
+            static state => ((Waiter<T>)state!).Abort(AbortReason.Canceled, fromCancellationCallback: true);
 
         internal static readonly TimerCallback OnTimeout =
-            static state => ((Waiter<T>)state!).Abort(AbortReason.TimedOut);
+            static state => ((Waiter<T>)state!).Abort(AbortReason.TimedOut, fromCancellationCallback: false);
     }
 }
