@@ -1,1 +1,11 @@
 #nullable enable
+LockFob.AsyncLock
+LockFob.AsyncLock.AsyncLock() -> void
+LockFob.AsyncLock.AsyncLock(System.TimeProvider! timeProvider) -> void
+LockFob.AsyncLock.IsHeld.get -> bool
+LockFob.AsyncLock.LockAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncLock.Releaser>
+LockFob.AsyncLock.Releaser
+LockFob.AsyncLock.Releaser.Dispose() -> void
+LockFob.AsyncLock.Releaser.IsAcquired.get -> bool
+LockFob.AsyncLock.Releaser.Releaser() -> void
+LockFob.AsyncLock.TryLock(out LockFob.AsyncLock.Releaser releaser) -> bool
