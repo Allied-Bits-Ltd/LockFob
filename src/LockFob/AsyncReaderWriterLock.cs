@@ -18,12 +18,30 @@ namespace LockFob;
 /// reader never overtakes a queued writer, and neither readers nor writers can be starved by a continuous
 /// stream of the other kind. <see cref="TryReadLock"/> and <see cref="TryWriteLock"/> succeed only when the
 /// request is compatible with the current holders and no one is queued.</para>
+/// <para><b>Modes.</b> Read (R): any number of holders. Upgradeable read (U): read access plus the right to
+/// upgrade to write access atomically; at most one holder at a time. Write (W): exclusive. A request is compatible
+/// with the current holders as follows:</para>
+/// <list type="table">
+/// <listheader><term>Current holders</term><description>Compatible requests</description></listheader>
+/// <item><term>none</term><description>R, U, W</description></item>
+/// <item><term>R only</term><description>R, U</description></item>
+/// <item><term>U (with or without R)</term><description>R</description></item>
+/// <item><term>W (including an upgraded U)</term><description>none</description></item>
+/// </list>
+/// <para>Upgradeable requests take part in the same FIFO policy: a U request at the head of the queue that waits
+/// for the current U holder blocks everything behind it. The U holder counts as one reader in
+/// <see cref="CurrentReadCount"/> and <see cref="IsReadHeld"/>. While the U holder's upgrade is pending it ranks
+/// ahead of every queued request, and every new request is queued even if it would be compatible; see
+/// <see cref="UpgradeableReadReleaser"/> for the upgrade rules. <see cref="TryUpgradeableReadLock"/> follows the
+/// same no-barging rule as <see cref="TryReadLock"/>.</para>
 /// <para>Continuations of granted waits always run asynchronously; they never run inline on the thread
 /// that releases the lock, and they run in the execution context captured by the awaiting code.</para>
 /// <para><b>No recursion.</b> The lock has no notion of owning thread or flow: a holder that requests the
 /// lock again makes an ordinary new request. In particular, a reader that requests another read lock while
 /// a writer is queued waits behind that writer, which in turn waits for the first read lock to be released;
-/// awaiting such a nested request never completes. Do not acquire the lock recursively. Releasers may be
+/// awaiting such a nested request never completes. Likewise, an upgradeable read holder that also holds a
+/// plain read lock waits forever for its own upgrade, and a holder of any mode that requests write access (other
+/// than by upgrading) waits for itself. Do not acquire the lock recursively. Releasers may be
 /// disposed on any thread.</para>
 /// </remarks>
 public sealed partial class AsyncReaderWriterLock
@@ -31,7 +49,10 @@ public sealed partial class AsyncReaderWriterLock
     private readonly SyncLock _sync = new();
     private readonly TimeProvider _timeProvider;
 
-    /// <summary>Tokens of the active read acquisitions. Guarded by <see cref="_sync"/>.</summary>
+    /// <summary>
+    /// Tokens of the active plain read acquisitions (the upgradeable read holder is tracked separately in
+    /// <see cref="_upgradeableToken"/>). Guarded by <see cref="_sync"/>.
+    /// </summary>
     private readonly HashSet<ulong> _readTokens = [];
 
     /// <summary>Token of the active write acquisition; 0 when not write-held. Guarded by <see cref="_sync"/>.</summary>
@@ -40,8 +61,26 @@ public sealed partial class AsyncReaderWriterLock
     /// <summary>Pending requests in arrival order. Guarded by <see cref="_sync"/>. Mutable struct: never copy.</summary>
     private WaiterQueue<IRwWaiter> _queue;
 
-    /// <summary>Last token handed out (read and write share the sequence; never 0). Guarded by <see cref="_sync"/>.</summary>
+    /// <summary>Last token handed out (all modes share the sequence; never 0). Guarded by <see cref="_sync"/>.</summary>
     private ulong _lastToken;
+
+    /// <summary>
+    /// Token of the active upgradeable read acquisition; 0 when there is none. It stays set while that holder
+    /// has a pending or granted upgrade. Guarded by <see cref="_sync"/>.
+    /// </summary>
+    private ulong _upgradeableToken;
+
+    /// <summary>
+    /// The upgradeable read holder's pending upgrade; <see langword="null"/> when none is pending. While set,
+    /// it ranks ahead of every queued request and no request is granted. Guarded by <see cref="_sync"/>.
+    /// </summary>
+    private UpgradeWaiter? _pendingUpgrade;
+
+    /// <summary>
+    /// Token of the active write acquisition when it was obtained by upgrading (then equal to
+    /// <see cref="_writeToken"/>); 0 otherwise. Guarded by <see cref="_sync"/>.
+    /// </summary>
+    private ulong _upgradedWriteToken;
 
     /// <summary>Creates a lock that uses <see cref="TimeProvider.System"/> for timeouts.</summary>
     public AsyncReaderWriterLock()
@@ -101,7 +140,10 @@ public sealed partial class AsyncReaderWriterLock
         public bool Armed { get; } = armed;
     }
 
-    /// <summary>Gets a value indicating whether at least one reader holds the lock.</summary>
+    /// <summary>
+    /// Gets a value indicating whether at least one reader holds the lock (an upgradeable read holder that has
+    /// not upgraded counts as a reader).
+    /// </summary>
     /// <remarks>The value is a snapshot and may be stale as soon as it is returned.</remarks>
     public bool IsReadHeld
     {
@@ -109,7 +151,7 @@ public sealed partial class AsyncReaderWriterLock
         {
             lock (_sync)
             {
-                return _readTokens.Count > 0;
+                return ReaderCountLocked() > 0;
             }
         }
     }
@@ -127,7 +169,10 @@ public sealed partial class AsyncReaderWriterLock
         }
     }
 
-    /// <summary>Gets the number of active read acquisitions.</summary>
+    /// <summary>
+    /// Gets the number of active read acquisitions. The upgradeable read holder counts as exactly one reader,
+    /// except while its upgrade is granted (the lock is then write-held and the holder is not counted).
+    /// </summary>
     /// <remarks>The value is a snapshot and may be stale as soon as it is returned.</remarks>
     public int CurrentReadCount
     {
@@ -135,7 +180,7 @@ public sealed partial class AsyncReaderWriterLock
         {
             lock (_sync)
             {
-                return _readTokens.Count;
+                return ReaderCountLocked();
             }
         }
     }
@@ -491,7 +536,7 @@ public sealed partial class AsyncReaderWriterLock
             List<Grant>? granted = null;
             lock (_sync)
             {
-                removed = _queue.Remove(waiter);
+                removed = waiter.RemoveLocked();
                 if (removed)
                 {
                     granted = CollectGrantsLocked();
@@ -542,7 +587,9 @@ public sealed partial class AsyncReaderWriterLock
                 return;
             }
 
+            // A write obtained by upgrading returns its holder to upgradeable read (it keeps _upgradeableToken).
             _writeToken = 0;
+            _upgradedWriteToken = 0;
             granted = CollectGrantsLocked();
         }
 
@@ -553,7 +600,9 @@ public sealed partial class AsyncReaderWriterLock
     /// Atomically converts the write acquisition <paramref name="token"/> into a new read acquisition, then
     /// grants the queue head while compatible (readers at the head enter; a writer stays queued).
     /// </summary>
-    /// <exception cref="InvalidOperationException"><paramref name="token"/> is not the active write acquisition.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="token"/> is not the active write acquisition, or that acquisition was obtained by upgrading.
+    /// </exception>
     private ReadReleaser DowngradeWrite(ulong token)
     {
         ulong readToken;
@@ -565,9 +614,10 @@ public sealed partial class AsyncReaderWriterLock
                 throw new InvalidOperationException("The write releaser does not represent the active write acquisition (it is default, released or already downgraded).");
             }
 
-            // Extension point: a write acquisition obtained by upgrading an upgradeable read cannot be
-            // downgraded; once upgrades exist, detect that here and throw InvalidOperationException before
-            // changing any state.
+            if (token == _upgradedWriteToken)
+            {
+                throw new InvalidOperationException("A write acquisition obtained by upgrading cannot be downgraded; dispose it to return to upgradeable read.");
+            }
 
             // No other holder can exist while write-held, so the new read token is compatible.
             _writeToken = 0;
@@ -604,12 +654,17 @@ public sealed partial class AsyncReaderWriterLock
     /// </summary>
     private bool CanEnterLocked(RwMode mode)
     {
-        // Upgradeable mode and pending upgrades are not supported yet; when they are, a pending upgrade blocks
-        // every request here (it ranks ahead of the queue).
+        // A pending upgrade ranks ahead of every request (queued or new) and blocks them all.
+        if (_pendingUpgrade is not null)
+        {
+            return false;
+        }
+
         return mode switch
         {
             RwMode.Read => _writeToken == 0,
-            RwMode.Write => _writeToken == 0 && _readTokens.Count == 0,
+            RwMode.Upgradeable => _writeToken == 0 && _upgradeableToken == 0,
+            RwMode.Write => _writeToken == 0 && _readTokens.Count == 0 && _upgradeableToken == 0,
             _ => false,
         };
     }
@@ -618,26 +673,45 @@ public sealed partial class AsyncReaderWriterLock
     private ulong EnterLocked(RwMode mode)
     {
         ulong token = ++_lastToken;
-        if (mode == RwMode.Write)
+        switch (mode)
         {
-            _writeToken = token;
-        }
-        else
-        {
-            _readTokens.Add(token);
+            case RwMode.Write:
+                _writeToken = token;
+                break;
+            case RwMode.Upgradeable:
+                _upgradeableToken = token;
+                break;
+            default:
+                _ = _readTokens.Add(token);
+                break;
         }
 
         return token;
     }
 
     /// <summary>
-    /// Grant computation: while the queue head is compatible with the current holders, dequeue it, make it a
-    /// holder and add it to <paramref name="granted"/>; stop at the first incompatible head (nothing behind it is
-    /// granted). Run after every release and every waiter removal. Caller holds <see cref="_sync"/> and
-    /// completes <paramref name="granted"/> only after leaving it.
+    /// Grant computation. A pending upgrade comes first: it is granted once the upgradeable read holder is the
+    /// only reader, and until then nothing else is granted. Otherwise, while the queue head is compatible with
+    /// the current holders, dequeue it, make it a holder and add it to <paramref name="granted"/>; stop at the
+    /// first incompatible head (nothing behind it is granted). Run after every release and every waiter
+    /// removal. Caller holds <see cref="_sync"/> and completes <paramref name="granted"/> only after leaving it.
     /// </summary>
     private void GrantLocked(List<Grant> granted)
     {
+        if (_pendingUpgrade is { } upgrade)
+        {
+            if (CanGrantUpgradeLocked())
+            {
+                DetachPendingUpgradeLocked();
+
+                // Capture Armed under the lock, as for queued requests.
+                granted.Add(new Grant(upgrade, EnterUpgradedWriteLocked(), upgrade.IsArmed));
+            }
+
+            // Either still pending (blocks everyone) or now write-held (excludes everyone).
+            return;
+        }
+
         while (_queue.Head is { } head && CanEnterLocked(head.Mode))
         {
             _ = _queue.Dequeue();
@@ -653,7 +727,7 @@ public sealed partial class AsyncReaderWriterLock
     /// </summary>
     private List<Grant>? CollectGrantsLocked()
     {
-        if (_queue.Head is not { } head || !CanEnterLocked(head.Mode))
+        if (!CanGrantUpgradeLocked() && (_queue.Head is not { } head || !CanEnterLocked(head.Mode)))
         {
             return null;
         }
@@ -677,6 +751,12 @@ public sealed partial class AsyncReaderWriterLock
         public abstract RwMode Mode { get; }
 
         public bool IsArmed => Armed;
+
+        /// <summary>
+        /// Withdraws this request if it is still waiting and returns whether it was. Caller holds the owner's
+        /// <see cref="_sync"/>.
+        /// </summary>
+        internal virtual bool RemoveLocked() => _owner._queue.Remove(this);
 
         /// <remarks>Keep in sync with AsyncLock.Release (complete first, then disarm).</remarks>
         public void CompleteGranted(ulong token, bool armed)
@@ -702,7 +782,7 @@ public sealed partial class AsyncReaderWriterLock
             List<Grant>? granted = null;
             lock (_owner._sync)
             {
-                removed = _owner._queue.Remove(this);
+                removed = RemoveLocked();
                 armed = removed && Armed;
                 if (removed)
                 {

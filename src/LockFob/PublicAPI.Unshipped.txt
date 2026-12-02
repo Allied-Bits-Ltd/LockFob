@@ -30,6 +30,7 @@ LockFob.AsyncReaderWriterLock.AsyncReaderWriterLock() -> void
 LockFob.AsyncReaderWriterLock.AsyncReaderWriterLock(System.TimeProvider! timeProvider) -> void
 LockFob.AsyncReaderWriterLock.CurrentReadCount.get -> int
 LockFob.AsyncReaderWriterLock.IsReadHeld.get -> bool
+LockFob.AsyncReaderWriterLock.IsUpgradeableReadHeld.get -> bool
 LockFob.AsyncReaderWriterLock.IsWriteHeld.get -> bool
 LockFob.AsyncReaderWriterLock.ReadLockAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.ReadReleaser>
 LockFob.AsyncReaderWriterLock.ReadLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.ReadReleaser>
@@ -39,8 +40,20 @@ LockFob.AsyncReaderWriterLock.ReadReleaser.IsAcquired.get -> bool
 LockFob.AsyncReaderWriterLock.ReadReleaser.ReadReleaser() -> void
 LockFob.AsyncReaderWriterLock.TryReadLock(out LockFob.AsyncReaderWriterLock.ReadReleaser releaser) -> bool
 LockFob.AsyncReaderWriterLock.TryReadLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.ReadReleaser>
+LockFob.AsyncReaderWriterLock.TryUpgradeableReadLock(out LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser releaser) -> bool
+LockFob.AsyncReaderWriterLock.TryUpgradeableReadLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser>
 LockFob.AsyncReaderWriterLock.TryWriteLock(out LockFob.AsyncReaderWriterLock.WriteReleaser releaser) -> bool
 LockFob.AsyncReaderWriterLock.TryWriteLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.WriteReleaser>
+LockFob.AsyncReaderWriterLock.UpgradeableReadLockAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser>
+LockFob.AsyncReaderWriterLock.UpgradeableReadLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser>
+LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser
+LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser.Dispose() -> void
+LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser.IsAcquired.get -> bool
+LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser.TryUpgrade(out LockFob.AsyncReaderWriterLock.WriteReleaser releaser) -> bool
+LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser.TryUpgradeAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.WriteReleaser>
+LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser.UpgradeAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.WriteReleaser>
+LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser.UpgradeAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.WriteReleaser>
+LockFob.AsyncReaderWriterLock.UpgradeableReadReleaser.UpgradeableReadReleaser() -> void
 LockFob.AsyncReaderWriterLock.WriteLockAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.WriteReleaser>
 LockFob.AsyncReaderWriterLock.WriteLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.WriteReleaser>
 LockFob.AsyncReaderWriterLock.WriteReleaser
