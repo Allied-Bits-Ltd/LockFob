@@ -48,3 +48,19 @@ LockFob.AsyncReaderWriterLock.WriteReleaser.Dispose() -> void
 LockFob.AsyncReaderWriterLock.WriteReleaser.DowngradeToRead() -> LockFob.AsyncReaderWriterLock.ReadReleaser
 LockFob.AsyncReaderWriterLock.WriteReleaser.IsAcquired.get -> bool
 LockFob.AsyncReaderWriterLock.WriteReleaser.WriteReleaser() -> void
+LockFob.ReentrantAsyncLock
+LockFob.ReentrantAsyncLock.IsHeld.get -> bool
+LockFob.ReentrantAsyncLock.LockAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.ReentrantAsyncLock.Scope!>
+LockFob.ReentrantAsyncLock.LockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.ReentrantAsyncLock.Scope!>
+LockFob.ReentrantAsyncLock.ReentrantAsyncLock() -> void
+LockFob.ReentrantAsyncLock.ReentrantAsyncLock(System.TimeProvider! timeProvider) -> void
+LockFob.ReentrantAsyncLock.Scope
+LockFob.ReentrantAsyncLock.Scope.Dispose() -> void
+LockFob.ReentrantAsyncLock.Scope.EnsureActive() -> void
+LockFob.ReentrantAsyncLock.Scope.IsActive.get -> bool
+LockFob.ReentrantAsyncLock.Scope.LockNestedAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.ReentrantAsyncLock.Scope!>
+LockFob.ReentrantAsyncLock.Scope.LockNestedAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.ReentrantAsyncLock.Scope!>
+LockFob.ReentrantAsyncLock.Scope.TryLockNested(out LockFob.ReentrantAsyncLock.Scope? scope) -> bool
+LockFob.ReentrantAsyncLock.Scope.TryLockNestedAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.ReentrantAsyncLock.Scope?>
+LockFob.ReentrantAsyncLock.TryLock(out LockFob.ReentrantAsyncLock.Scope? scope) -> bool
+LockFob.ReentrantAsyncLock.TryLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.ReentrantAsyncLock.Scope?>
