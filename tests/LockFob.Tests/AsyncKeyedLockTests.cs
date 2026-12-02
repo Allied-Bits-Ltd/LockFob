@@ -5,9 +5,6 @@
 // path (nothing is armed) from a cancellable one, and passing TestContext's token would change that.
 #pragma warning disable xUnit1051
 
-using System.Collections.Concurrent;
-using System.Reflection;
-
 namespace LockFob.Tests;
 
 public class AsyncKeyedLockTests
@@ -272,7 +269,7 @@ public class AsyncKeyedLockTests
         var comparer = new ArmedThrowingComparer();
         var l = new AsyncKeyedLock<string>(comparer);
         var r = await l.LockAsync("k");
-        var original = PeekEntry(l, "k");
+        var original = TestUtil.PeekEntry(l, "k");
         Assert.NotNull(original);
 
         // The release retires the entry; removing it from the map calls the comparer, which throws. The
@@ -281,7 +278,7 @@ public class AsyncKeyedLockTests
         r.Dispose();
         Assert.False(comparer.ThrowOnNextCall);
         Assert.Equal(1, l.Count);
-        Assert.Same(original, PeekEntry(l, "k"));
+        Assert.Same(original, TestUtil.PeekEntry(l, "k"));
         Assert.True(original!.Retired);
         Assert.False(l.IsHeld("k"));
 
@@ -290,7 +287,7 @@ public class AsyncKeyedLockTests
         Assert.True(t.IsCompletedSuccessfully);
         var again = await t;
         Assert.Equal(1, l.Count);
-        var fresh = PeekEntry(l, "k");
+        var fresh = TestUtil.PeekEntry(l, "k");
         Assert.NotNull(fresh);
         Assert.NotSame(original, fresh);
         Assert.False(fresh!.Retired);
@@ -438,14 +435,6 @@ public class AsyncKeyedLockTests
         public bool Equals(int x, int y) => x == y;
 
         public int GetHashCode(int obj) => 0;
-    }
-
-    /// <summary>Reads the map entry for <paramref name="key"/> (white-box; the map is private).</summary>
-    private static AsyncKeyedLock<string>.Entry? PeekEntry(AsyncKeyedLock<string> l, string key)
-    {
-        var field = typeof(AsyncKeyedLock<string>).GetField("_map", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var map = (ConcurrentDictionary<string, AsyncKeyedLock<string>.Entry>)field.GetValue(l)!;
-        return map.TryGetValue(key, out var entry) ? entry : null;
     }
 
     private sealed class CollidingThrowingEqualsComparer : IEqualityComparer<string>

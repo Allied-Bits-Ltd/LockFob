@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using LockFob.Internal;
 
 namespace LockFob;
@@ -112,6 +113,7 @@ public sealed class AsyncKeyedLock<TKey>
     /// with an acquired releaser (which the caller then owns and must dispose) or it is canceled and the caller
     /// never held the key.
     /// </remarks>
+    [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = "API shape fixed by the design; the overloads differ in their second required parameter (CancellationToken vs TimeSpan), so no call is ambiguous.")]
     public ValueTask<Releaser> LockAsync(TKey key, CancellationToken cancellationToken = default)
     {
         if (key is null)
@@ -119,7 +121,104 @@ public sealed class AsyncKeyedLock<TKey>
             throw new ArgumentNullException(nameof(key));
         }
 
-        return AcquireAsync(key, Timeout.InfiniteTimeSpan, cancellationToken);
+        return AcquireAsync(key, Timeout.InfiniteTimeSpan, throwOnTimeout: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// Acquires the lock for <paramref name="key"/> asynchronously, waiting in FIFO order if it is held, and fails
+    /// with <see cref="TimeoutException"/> if it is not acquired within <paramref name="timeout"/>.
+    /// </summary>
+    /// <param name="key">The key to lock.</param>
+    /// <param name="timeout">
+    /// How long to wait: <see cref="Timeout.InfiniteTimeSpan"/> to wait indefinitely, <see cref="TimeSpan.Zero"/>
+    /// to try only once (failing immediately, without queuing, if the key is not free), or a value up to
+    /// 4294967294 milliseconds. Measured with the lock's <see cref="TimeProvider"/>.
+    /// </param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>
+    /// A task that completes with a <see cref="Releaser"/> once the key is acquired; dispose the releaser to
+    /// release it. Completes synchronously when the key is free and no one is waiting for it.
+    /// </returns>
+    /// <remarks>
+    /// <para>If the key is handed to this caller at the same moment the timeout elapses or the token is
+    /// canceled, exactly one outcome wins: either the task completes with an acquired releaser (which the caller
+    /// then owns and must dispose) or it fails and the caller never held the key.</para>
+    /// <para>A waiting call creates its timeout timer with the lock's <see cref="TimeProvider"/> before
+    /// returning. If the time provider throws, the exception propagates synchronously from this call (not
+    /// through the returned task) and no waiter or reference to the key is left behind. Exceptions thrown by the
+    /// key comparer also propagate synchronously from this call.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="key"/> is <see langword="null"/>. Thrown synchronously, before any other check.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="timeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or greater
+    /// than 4294967294 milliseconds. Thrown synchronously, before any check other than the null-key check and
+    /// without changing state.
+    /// </exception>
+    /// <exception cref="TimeoutException">The key was not acquired within <paramref name="timeout"/>.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before the key was acquired (also when it is already
+    /// canceled on entry, even if the key is free).
+    /// </exception>
+    [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = "See LockAsync(TKey, CancellationToken).")]
+    public ValueTask<Releaser> LockAsync(TKey key, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        if (key is null)
+        {
+            throw new ArgumentNullException(nameof(key));
+        }
+
+        Validation.ThrowIfInvalidTimeout(timeout, nameof(timeout));
+        return AcquireAsync(key, timeout, throwOnTimeout: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// Tries to acquire the lock for <paramref name="key"/> asynchronously, waiting in FIFO order for at most
+    /// <paramref name="timeout"/> if it is held.
+    /// </summary>
+    /// <param name="key">The key to lock.</param>
+    /// <param name="timeout">
+    /// How long to wait: <see cref="Timeout.InfiniteTimeSpan"/> to wait indefinitely, <see cref="TimeSpan.Zero"/>
+    /// to try only once (completing immediately, without queuing, if the key is not free), or a value up to
+    /// 4294967294 milliseconds. Measured with the lock's <see cref="TimeProvider"/>.
+    /// </param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>
+    /// A task that completes with an acquired <see cref="Releaser"/> once the key is acquired, or with a
+    /// releaser whose <see cref="Releaser.IsAcquired"/> is <see langword="false"/> if the timeout elapsed first.
+    /// Completes synchronously when the key is free and no one is waiting for it.
+    /// </returns>
+    /// <remarks>
+    /// <para>If the key is handed to this caller at the same moment the timeout elapses or the token is
+    /// canceled, exactly one outcome wins: either the task completes with an acquired releaser (which the caller
+    /// then owns and must dispose) or the caller never held the key.</para>
+    /// <para>A waiting call creates its timeout timer with the lock's <see cref="TimeProvider"/> before
+    /// returning. If the time provider throws, the exception propagates synchronously from this call (not
+    /// through the returned task) and no waiter or reference to the key is left behind. Exceptions thrown by the
+    /// key comparer also propagate synchronously from this call.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="key"/> is <see langword="null"/>. Thrown synchronously, before any other check.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="timeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or greater
+    /// than 4294967294 milliseconds. Thrown synchronously, before any check other than the null-key check and
+    /// without changing state.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before the key was acquired (also when it is already
+    /// canceled on entry, even if the key is free).
+    /// </exception>
+    public ValueTask<Releaser> TryLockAsync(TKey key, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        if (key is null)
+        {
+            throw new ArgumentNullException(nameof(key));
+        }
+
+        Validation.ThrowIfInvalidTimeout(timeout, nameof(timeout));
+        return AcquireAsync(key, timeout, throwOnTimeout: false, cancellationToken);
     }
 
     /// <summary>Acquires the lock for <paramref name="key"/> only if it is free and no one is waiting for it.</summary>
@@ -176,17 +275,19 @@ public sealed class AsyncKeyedLock<TKey>
     }
 
     /// <summary>
-    /// Shared acquisition path. Order: canceled token (no entry is created), join an entry (helping remove a
-    /// retired one and retrying), fast path or enqueue, then arm.
+    /// Shared acquisition path; <paramref name="timeout"/> is already validated. Order (as in
+    /// <see cref="AsyncLock"/>): canceled token (no entry is created), join an entry (helping remove a retired one
+    /// and retrying), fast path, zero timeout (fails without a waiter, a timer or a reference), then enqueue and
+    /// arm.
     /// </summary>
-    private ValueTask<Releaser> AcquireAsync(TKey key, TimeSpan timeout, CancellationToken cancellationToken)
+    private ValueTask<Releaser> AcquireAsync(TKey key, TimeSpan timeout, bool throwOnTimeout, CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
         {
             return new ValueTask<Releaser>(Task.FromCanceled<Releaser>(cancellationToken));
         }
 
-        KeyedWaiter waiter;
+        KeyedWaiter? waiter = null;
         while (true)
         {
             Entry entry = Lookup(key);
@@ -194,14 +295,21 @@ public sealed class AsyncKeyedLock<TKey>
             {
                 if (!entry.Retired)
                 {
-                    entry.RefCount++;
                     if (entry.State.TryAcquireLocked(out ulong token))
                     {
+                        entry.RefCount++;
                         return new ValueTask<Releaser>(new Releaser(entry, this, token));
                     }
 
-                    waiter = new KeyedWaiter(this, entry);
-                    entry.State.Queue.Enqueue(waiter);
+                    // Not free. With a zero timeout no reference is taken: the key is held or waited on, so other
+                    // references keep the entry alive and there is nothing to give back (as in TryLock).
+                    if (timeout != TimeSpan.Zero)
+                    {
+                        entry.RefCount++;
+                        waiter = new KeyedWaiter(this, entry) { ThrowOnTimeout = throwOnTimeout };
+                        entry.State.Queue.Enqueue(waiter);
+                    }
+
                     break;
                 }
             }
@@ -210,6 +318,14 @@ public sealed class AsyncKeyedLock<TKey>
             // (not entry.Key): with a comparer that breaks its contract, entry.Key might not find the entry that
             // this very lookup returned, and the loop would never make progress.
             RemoveExact(key, entry);
+        }
+
+        if (waiter is null)
+        {
+            // Zero timeout and the key is not available: fail immediately.
+            return throwOnTimeout
+                ? new ValueTask<Releaser>(Task.FromException<Releaser>(new TimeoutException()))
+                : default;
         }
 
         TestHooks.Hit(HookPoint.AfterEnqueue, waiter);
@@ -383,8 +499,9 @@ public sealed class AsyncKeyedLock<TKey>
     }
 
     /// <summary>
-    /// Releases a key acquired through <see cref="LockAsync(TKey, CancellationToken)"/> or
-    /// <see cref="TryLock"/>.
+    /// Releases a key acquired through <see cref="LockAsync(TKey, CancellationToken)"/>,
+    /// <see cref="LockAsync(TKey, TimeSpan, CancellationToken)"/>,
+    /// <see cref="TryLockAsync(TKey, TimeSpan, CancellationToken)"/> or <see cref="TryLock"/>.
     /// </summary>
     /// <remarks>
     /// Each releaser carries the per-key state and the token of the acquisition it represents. Disposing it

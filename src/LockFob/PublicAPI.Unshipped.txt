@@ -18,8 +18,10 @@ LockFob.AsyncKeyedLock<TKey>.AsyncKeyedLock(System.Collections.Generic.IEquality
 LockFob.AsyncKeyedLock<TKey>.Count.get -> int
 LockFob.AsyncKeyedLock<TKey>.IsHeld(TKey key) -> bool
 LockFob.AsyncKeyedLock<TKey>.LockAsync(TKey key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncKeyedLock<TKey>.Releaser>
+LockFob.AsyncKeyedLock<TKey>.LockAsync(TKey key, System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncKeyedLock<TKey>.Releaser>
 LockFob.AsyncKeyedLock<TKey>.Releaser
 LockFob.AsyncKeyedLock<TKey>.Releaser.Dispose() -> void
 LockFob.AsyncKeyedLock<TKey>.Releaser.IsAcquired.get -> bool
 LockFob.AsyncKeyedLock<TKey>.Releaser.Releaser() -> void
 LockFob.AsyncKeyedLock<TKey>.TryLock(TKey key, out LockFob.AsyncKeyedLock<TKey>.Releaser releaser) -> bool
+LockFob.AsyncKeyedLock<TKey>.TryLockAsync(TKey key, System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncKeyedLock<TKey>.Releaser>
