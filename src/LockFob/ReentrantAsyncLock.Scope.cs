@@ -23,7 +23,11 @@ public sealed partial class ReentrantAsyncLock
     /// waits in that scope's queue. Never acquire through an ancestor of a scope you are running under: the
     /// request queues behind your own scope and never completes.</para>
     /// <para><see cref="Dispose"/> is idempotent, never throws, and may be called on any thread. Releasing a scope
-    /// hands the lease to the next waiter queued on its parent (or at the lock's root).</para>
+    /// hands the lease to the next waiter queued on its parent (or at the lock's root). Disposing a scope that
+    /// still has an active child or queued nested waiters only requests the release and returns immediately: the
+    /// waiters queued before the call are still granted in FIFO order, and the scope is released once it has
+    /// neither, after which a parent whose release was also requested is re-examined in the same way. After
+    /// <see cref="Dispose"/> any new acquisition through the scope throws <see cref="ObjectDisposedException"/>.</para>
     /// </remarks>
     public sealed class Scope : IDisposable
     {
@@ -130,6 +134,10 @@ public sealed partial class ReentrantAsyncLock
         /// The child borrows this scope's lease: until the child is disposed, this scope's own code must not access
         /// the protected state. Acquiring through an ancestor of the scope you are running under never completes.
         /// </remarks>
+        /// <exception cref="ObjectDisposedException">
+        /// <see cref="Dispose"/> has been called on this scope (even if its release is still deferred). Thrown
+        /// synchronously, after argument validation and before the cancellation check.
+        /// </exception>
         /// <exception cref="OperationCanceledException">
         /// <paramref name="cancellationToken"/> was canceled before the child was acquired (also when it is
         /// already canceled on entry, even if the child could enter immediately).
@@ -163,6 +171,10 @@ public sealed partial class ReentrantAsyncLock
         /// <exception cref="ArgumentOutOfRangeException">
         /// <paramref name="timeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or greater
         /// than 4294967294 milliseconds. Thrown synchronously, before any other check and without changing state.
+        /// </exception>
+        /// <exception cref="ObjectDisposedException">
+        /// <see cref="Dispose"/> has been called on this scope (even if its release is still deferred). Thrown
+        /// synchronously, after argument validation and before the cancellation check.
         /// </exception>
         /// <exception cref="TimeoutException">The child was not acquired within <paramref name="timeout"/>.</exception>
         /// <exception cref="OperationCanceledException">
@@ -202,6 +214,10 @@ public sealed partial class ReentrantAsyncLock
         /// <paramref name="timeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or greater
         /// than 4294967294 milliseconds. Thrown synchronously, before any other check and without changing state.
         /// </exception>
+        /// <exception cref="ObjectDisposedException">
+        /// <see cref="Dispose"/> has been called on this scope (even if its release is still deferred). Thrown
+        /// synchronously, after argument validation and before the cancellation check.
+        /// </exception>
         /// <exception cref="OperationCanceledException">
         /// <paramref name="cancellationToken"/> was canceled before the child was acquired (also when it is
         /// already canceled on entry, even if the child could enter immediately).
@@ -222,12 +238,25 @@ public sealed partial class ReentrantAsyncLock
         /// The child borrows this scope's lease: until the child is disposed, this scope's own code must not access
         /// the protected state.
         /// </remarks>
+        /// <exception cref="ObjectDisposedException">
+        /// <see cref="Dispose"/> has been called on this scope (even if its release is still deferred).
+        /// </exception>
         public bool TryLockNested([NotNullWhen(true)] out Scope? scope) => _owner.TryAcquire(this, out scope);
 
         /// <summary>
         /// Releases this scope, handing its parent's lease to the next waiter queued on the parent (or at the
         /// lock's root). Calling it more than once does nothing; it never throws.
         /// </summary>
+        /// <remarks>
+        /// <para>If this scope still has an active child or nested waiters queued on it, the call only requests the
+        /// release and returns immediately. The queued waiters are still granted in FIFO order; the scope is
+        /// released when it has neither an active child nor a queued waiter, and then its parent, if its release
+        /// was requested too, is re-examined in the same way (so disposing a chain outermost-first releases it
+        /// when the leaf is disposed). Until the scope is released, its lease stays held and strangers waiting
+        /// on the lock remain excluded.</para>
+        /// <para>From this call on, <see cref="IsActive"/> is <see langword="false"/>, <see cref="EnsureActive"/>
+        /// throws <see cref="ObjectDisposedException"/>, and so does any new acquisition through this scope.</para>
+        /// </remarks>
         public void Dispose()
         {
             TestHooks.Hit(HookPoint.ScopeBeforeRelease, this);

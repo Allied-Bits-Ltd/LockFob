@@ -91,6 +91,8 @@ public class ReentrantAsyncLockTests
         var l = new ReentrantAsyncLock();
         using var scope = await l.LockAsync();
 
+        // Hold a first child so all 16 must queue on the scope: proves real contention.
+        var first = await scope.LockNestedAsync();
         var all = Task.WhenAll(Enumerable.Range(0, 16).Select(_ => Task.Run(async () =>
         {
             using var c = await scope.LockNestedAsync();
@@ -98,6 +100,10 @@ public class ReentrantAsyncLockTests
             await Task.Yield();
             ExitOracle();
         })));
+
+        Assert.True(await TestUtil.BecomesTrueWithin(() => scope.QueuedCount == 16, s_bound));
+        Assert.False(all.IsCompleted);
+        first.Dispose();
 
         Assert.True(await TestUtil.CompletesWithin(all, s_bound));
         await all;
@@ -114,6 +120,8 @@ public class ReentrantAsyncLockTests
         var stranger = l.LockAsync().AsTask();
         Assert.False(stranger.IsCompleted);
 
+        // Hold a first child so all 16 must queue on the scope: proves real contention.
+        var first = await scope.LockNestedAsync();
         var all = Task.WhenAll(Enumerable.Range(0, 16).Select(_ => Task.Run(async () =>
         {
             using var c = await scope.LockNestedAsync();
@@ -121,6 +129,10 @@ public class ReentrantAsyncLockTests
             await Task.Yield();
             ExitOracle();
         })));
+
+        Assert.True(await TestUtil.BecomesTrueWithin(() => scope.QueuedCount == 16, s_bound));
+        Assert.False(all.IsCompleted);
+        first.Dispose();
 
         Assert.True(await TestUtil.CompletesWithin(all, s_bound));
         await all;
@@ -139,6 +151,7 @@ public class ReentrantAsyncLockTests
     {
         var l = new ReentrantAsyncLock();
         using var root = await l.LockAsync();
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         Task child;
         using (ExecutionContext.SuppressFlow())
@@ -146,13 +159,37 @@ public class ReentrantAsyncLockTests
             child = Task.Run(async () =>
             {
                 using var c = await root.LockNestedAsync();
+                EnterOracle();
                 Assert.False(root.IsActive);
-                await Task.Yield();
+                await gate.Task;
+                ExitOracle();
             });
         }
 
-        Assert.True(await TestUtil.CompletesWithin(child, s_bound));
-        await child;
+        Assert.True(await TestUtil.BecomesTrueWithin(() => !root.IsActive, s_bound));
+
+        // A second non-flowing child queues behind the first on the same scope: serialization comes from
+        // the scope object, not from any ambient flow.
+        Task second;
+        using (ExecutionContext.SuppressFlow())
+        {
+            second = Task.Run(async () =>
+            {
+                using var c = await root.LockNestedAsync();
+                EnterOracle();
+                await Task.Yield();
+                ExitOracle();
+            });
+        }
+
+        Assert.True(await TestUtil.BecomesTrueWithin(() => root.QueuedCount == 1, s_bound));
+        Assert.False(second.IsCompleted);
+        gate.SetResult(true);
+
+        var both = Task.WhenAll(child, second);
+        Assert.True(await TestUtil.CompletesWithin(both, s_bound));
+        await both;
+        Assert.Equal(1, Volatile.Read(ref _maxInside));
         Assert.True(root.IsActive);
     }
 

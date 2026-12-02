@@ -30,6 +30,12 @@ namespace LockFob;
 /// running under a scope (or any of its descendants) acquiring through one of that scope's ancestors; a child
 /// awaiting something that needs a nested acquisition through a scope its sibling holds; and a scope that is
 /// never disposed keeps the chain held forever.</para>
+/// <para><b>Deferred release.</b> Disposing a scope that still has an active child or queued nested waiters
+/// returns immediately and only requests the release: waiters queued before the dispose are still granted in
+/// FIFO order, and the scope is actually released once it has neither an active child nor a queued waiter.
+/// Its parent is then re-examined, so a chain whose scopes were disposed outermost-first is released, level
+/// by level, when its leaf is disposed. Strangers stay excluded until then. Any new acquisition through a
+/// disposed scope throws <see cref="ObjectDisposedException"/>.</para>
 /// <para>Continuations of granted waits always run asynchronously, never inline on the thread that releases
 /// a scope. A scope may be disposed on any thread.</para>
 /// </remarks>
@@ -187,10 +193,12 @@ public sealed partial class ReentrantAsyncLock
     public bool TryLock([NotNullWhen(true)] out Scope? scope) => TryAcquire(_root, out scope);
 
     /// <summary>Immediate acquisition through <paramref name="parent"/> (the root or a scope).</summary>
+    /// <exception cref="ObjectDisposedException"><paramref name="parent"/> is a scope that has been disposed.</exception>
     private bool TryAcquire(Scope parent, [NotNullWhen(true)] out Scope? scope)
     {
         lock (_sync)
         {
+            ThrowIfDisposedLocked(parent);
             scope = TryAcquireLocked(parent);
         }
 
@@ -206,6 +214,24 @@ public sealed partial class ReentrantAsyncLock
             ? CreateChildLocked(parent)
             : null;
 
+    /// <summary>
+    /// Throws <see cref="ObjectDisposedException"/> if <see cref="Scope.Dispose"/> has been called on
+    /// <paramref name="node"/> (release requested or released); the root node never is. Checked under
+    /// <see cref="_sync"/> so a concurrent <see cref="Scope.Dispose"/> can never strand a new waiter on a
+    /// released node. Caller holds <see cref="_sync"/>.
+    /// </summary>
+    private static void ThrowIfDisposedLocked(Scope node)
+    {
+#if NET
+        ObjectDisposedException.ThrowIf(node.ReleaseRequested || node.Released, node);
+#else
+        if (node.ReleaseRequested || node.Released)
+        {
+            throw new ObjectDisposedException(nameof(Scope));
+        }
+#endif
+    }
+
     private Scope CreateChildLocked(Scope parent)
     {
         var child = new Scope(this, parent);
@@ -214,27 +240,60 @@ public sealed partial class ReentrantAsyncLock
     }
 
     /// <summary>
-    /// Grant rule for node <paramref name="parent"/>: if it has no active child and is not released, dequeues
-    /// the head of its queue and makes a new child for it. The returned waiter must be completed with
-    /// <paramref name="child"/> by the caller after leaving <see cref="_sync"/> (see <see cref="CompleteGrant"/>).
-    /// Caller holds <see cref="_sync"/>.
+    /// Moves node <paramref name="node"/> forward after its active child or a queued waiter went away, or after
+    /// its release was requested, applying the grant rule and the deferred-release cascade:
+    /// <list type="bullet">
+    /// <item>if the node has an active child (or is already released), nothing happens;</item>
+    /// <item>otherwise, if waiters are queued on it, the head is dequeued and gets a new child (at most one
+    /// grant per call; the cascade stops there);</item>
+    /// <item>otherwise, if the node is a scope whose release was requested, it is released, its parent's lease
+    /// is returned, and the parent is examined the same way.</item>
+    /// </list>
+    /// The returned waiter must be completed with <paramref name="child"/> by the caller after leaving
+    /// <see cref="_sync"/> (see <see cref="CompleteGrant"/>). Caller holds <see cref="_sync"/>.
     /// </summary>
-    private NestedWaiter? GrantLocked(Scope parent, out Scope? child, out bool armed)
+    private NestedWaiter? AdvanceLocked(Scope node, out Scope? child, out bool armed)
     {
         child = null;
         armed = false;
-        if (parent.ActiveChild is not null || parent.Released || parent.Queue.IsEmpty)
+        while (true)
         {
-            return null;
-        }
+            if (node.ActiveChild is not null || node.Released)
+            {
+                // Lease lent to a child, or already returned (a released node has no waiters and no child).
+                return null;
+            }
 
-        var granted = parent.Queue.Dequeue();
-        armed = granted.Armed;
-        child = CreateChildLocked(parent);
-        return granted;
+            if (!node.Queue.IsEmpty)
+            {
+                // Grant rule: no active child, not released, waiters queued -> the head becomes the new child.
+                // Waiters queued before a Dispose are still served here, in FIFO order. For a node that was
+                // just asked to release, this branch is also the defensive guard: by the grant rule a node with
+                // queued waiters always has an active child, so a release request never finds an idle node
+                // with waiters; if that invariant ever broke, granting the head (rather than releasing the
+                // node over its waiters) keeps the queue moving and never strands a waiter.
+                var granted = node.Queue.Dequeue();
+                armed = granted.Armed;
+                child = CreateChildLocked(node);
+                return granted;
+            }
+
+            var parent = node.Parent;
+            if (parent is null || !node.ReleaseRequested)
+            {
+                // The root (never released), or a live scope that simply has no work.
+                return null;
+            }
+
+            // Deferred release completes: no child, no waiters, Dispose was called. Return the lease and
+            // re-examine the parent (it may have waiters to grant or a pending release of its own).
+            node.Released = true;
+            parent.ActiveChild = null;
+            node = parent;
+        }
     }
 
-    /// <summary>Delivers a grant made by <see cref="GrantLocked"/>. Called outside <see cref="_sync"/>.</summary>
+    /// <summary>Delivers a grant made by <see cref="AdvanceLocked"/>. Called outside <see cref="_sync"/>.</summary>
     private static void CompleteGrant(NestedWaiter granted, Scope child, bool armed)
     {
         TestHooks.Hit(HookPoint.BeforeComplete, granted);
@@ -251,19 +310,22 @@ public sealed partial class ReentrantAsyncLock
 
     /// <summary>
     /// Shared acquisition path through <paramref name="parent"/> (the root or a scope); <paramref name="timeout"/>
-    /// is already validated. Order of checks: canceled token, fast path, zero timeout (fails without a waiter or
-    /// timer), then enqueue and arm.
+    /// is already validated. Order of checks: disposed parent scope (thrown synchronously), canceled token, fast
+    /// path, zero timeout (fails without a waiter or timer), then enqueue and arm.
     /// </summary>
+    /// <exception cref="ObjectDisposedException"><paramref name="parent"/> is a scope that has been disposed.</exception>
     private ValueTask<Scope?> AcquireAsync(Scope parent, TimeSpan timeout, bool throwOnTimeout, CancellationToken cancellationToken)
     {
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return new ValueTask<Scope?>(Task.FromCanceled<Scope?>(cancellationToken));
-        }
-
         NestedWaiter? waiter = null;
         lock (_sync)
         {
+            ThrowIfDisposedLocked(parent);
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return new ValueTask<Scope?>(Task.FromCanceled<Scope?>(cancellationToken));
+            }
+
             var scope = TryAcquireLocked(parent);
             if (scope is not null)
             {
@@ -320,7 +382,7 @@ public sealed partial class ReentrantAsyncLock
                 if (removed)
                 {
                     // Removing a waiter may make the node grantable again.
-                    next = GrantLocked(waiter.Parent, out nextChild, out nextArmed);
+                    next = AdvanceLocked(waiter.Parent, out nextChild, out nextArmed);
                 }
             }
 
@@ -344,8 +406,10 @@ public sealed partial class ReentrantAsyncLock
     }
 
     /// <summary>
-    /// Releases <paramref name="scope"/> (called by <see cref="Scope.Dispose"/>). Idempotent: only the first
-    /// call has an effect.
+    /// Requests the release of <paramref name="scope"/> (called by <see cref="Scope.Dispose"/>). Idempotent: only
+    /// the first call has an effect. If the scope has an active child or queued nested waiters, it is only marked
+    /// release-requested and the call returns; <see cref="AdvanceLocked"/> releases it once it has neither,
+    /// cascading up through release-requested ancestors. Strangers stay excluded until the chain is released.
     /// </summary>
     private void Release(Scope scope)
     {
@@ -360,19 +424,7 @@ public sealed partial class ReentrantAsyncLock
             }
 
             scope.ReleaseRequested = true;
-
-            // A scope with an active child or queued nested waiters stays held (and so does the whole chain
-            // above it): strangers remain excluded. Deferred release that completes when the last descendant
-            // is done, cascading up release-requested ancestors, is added in a later step.
-            if (scope.ActiveChild is not null || !scope.Queue.IsEmpty)
-            {
-                return;
-            }
-
-            scope.Released = true;
-            var parent = scope.Parent!;
-            parent.ActiveChild = null;
-            granted = GrantLocked(parent, out child, out armed);
+            granted = AdvanceLocked(scope, out child, out armed);
         }
 
         if (granted is not null)
@@ -410,7 +462,7 @@ public sealed partial class ReentrantAsyncLock
                 if (removed)
                 {
                     // Removing a waiter may make the node grantable again.
-                    next = _owner.GrantLocked(Parent, out nextChild, out nextArmed);
+                    next = _owner.AdvanceLocked(Parent, out nextChild, out nextArmed);
                 }
             }
 
