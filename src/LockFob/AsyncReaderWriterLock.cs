@@ -1,0 +1,702 @@
+// Copyright (c) Allied Bits Ltd.
+// Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
+
+using System.Diagnostics.CodeAnalysis;
+using LockFob.Internal;
+
+namespace LockFob;
+
+/// <summary>
+/// An asynchronous reader/writer lock with task-fair, first-in-first-out ordering: any number of readers may
+/// hold it together, a writer holds it exclusively.
+/// </summary>
+/// <remarks>
+/// <para><b>Ordering policy.</b> Read and write requests wait in a single FIFO queue. Whenever the lock is
+/// released or a queued request leaves (cancellation or timeout), the oldest queued requests are granted
+/// for as long as they are compatible with the current holders, stopping at the first one that is not:
+/// nothing behind it is granted. A run of readers at the head of the queue therefore enters together, a
+/// reader never overtakes a queued writer, and neither readers nor writers can be starved by a continuous
+/// stream of the other kind. <see cref="TryReadLock"/> and <see cref="TryWriteLock"/> succeed only when the
+/// request is compatible with the current holders and no one is queued.</para>
+/// <para>Continuations of granted waits always run asynchronously; they never run inline on the thread
+/// that releases the lock, and they run in the execution context captured by the awaiting code.</para>
+/// <para><b>No recursion.</b> The lock has no notion of owning thread or flow: a holder that requests the
+/// lock again makes an ordinary new request. In particular, a reader that requests another read lock while
+/// a writer is queued waits behind that writer, which in turn waits for the first read lock to be released;
+/// awaiting such a nested request never completes. Do not acquire the lock recursively. Releasers may be
+/// disposed on any thread.</para>
+/// </remarks>
+public sealed partial class AsyncReaderWriterLock
+{
+    private readonly SyncLock _sync = new();
+    private readonly TimeProvider _timeProvider;
+
+    /// <summary>Tokens of the active read acquisitions. Guarded by <see cref="_sync"/>.</summary>
+    private readonly HashSet<ulong> _readTokens = [];
+
+    /// <summary>Token of the active write acquisition; 0 when not write-held. Guarded by <see cref="_sync"/>.</summary>
+    private ulong _writeToken;
+
+    /// <summary>Pending requests in arrival order. Guarded by <see cref="_sync"/>. Mutable struct: never copy.</summary>
+    private WaiterQueue<IRwWaiter> _queue;
+
+    /// <summary>Last token handed out (read and write share the sequence; never 0). Guarded by <see cref="_sync"/>.</summary>
+    private ulong _lastToken;
+
+    /// <summary>Creates a lock that uses <see cref="TimeProvider.System"/> for timeouts.</summary>
+    public AsyncReaderWriterLock()
+        : this(TimeProvider.System)
+    {
+    }
+
+    /// <summary>Creates a lock that uses <paramref name="timeProvider"/> for timeouts.</summary>
+    /// <param name="timeProvider">The time provider used to create timeout timers.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="timeProvider"/> is <see langword="null"/>.</exception>
+    public AsyncReaderWriterLock(TimeProvider timeProvider)
+    {
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    }
+
+    /// <summary>The access mode of a request.</summary>
+    internal enum RwMode
+    {
+        Read,
+        Write,
+        Upgradeable,
+    }
+
+    /// <summary>A queued request of any mode; all modes share one FIFO queue.</summary>
+    internal interface IRwWaiter : IWaiterNode
+    {
+        RwMode Mode { get; }
+
+        /// <summary>
+        /// Completes a request that was dequeued and granted under the lock with <paramref name="token"/>.
+        /// Called only after leaving the lock.
+        /// </summary>
+        void CompleteGranted(ulong token);
+    }
+
+    /// <summary>Gets a value indicating whether at least one reader holds the lock.</summary>
+    /// <remarks>The value is a snapshot and may be stale as soon as it is returned.</remarks>
+    public bool IsReadHeld
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _readTokens.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>Gets a value indicating whether a writer holds the lock.</summary>
+    /// <remarks>The value is a snapshot and may be stale as soon as it is returned.</remarks>
+    public bool IsWriteHeld
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _writeToken != 0;
+            }
+        }
+    }
+
+    /// <summary>Gets the number of active read acquisitions.</summary>
+    /// <remarks>The value is a snapshot and may be stale as soon as it is returned.</remarks>
+    public int CurrentReadCount
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _readTokens.Count;
+            }
+        }
+    }
+
+    /// <summary>Gets the number of queued requests (diagnostic snapshot, taken under the lock).</summary>
+    internal int QueuedCount
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _queue.Count;
+            }
+        }
+    }
+
+    /// <summary>Acquires the lock for reading, waiting in FIFO order if necessary.</summary>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>
+    /// A task that completes with a <see cref="ReadReleaser"/> once read access is granted; dispose it to
+    /// release. Completes synchronously when no writer holds the lock and no one is queued.
+    /// </returns>
+    /// <remarks>
+    /// A holder of this lock must not call this method and await the result: if a writer is queued, the
+    /// request waits behind it and never completes (see the type remarks).
+    /// </remarks>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before read access was granted (also when it is
+    /// already canceled on entry, even if the lock is available).
+    /// </exception>
+    [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = "API shape fixed by the design; the overloads differ in their first required parameter (CancellationToken vs TimeSpan), so no call is ambiguous.")]
+    public ValueTask<ReadReleaser> ReadLockAsync(CancellationToken cancellationToken = default) =>
+        AcquireReadAsync(Timeout.InfiniteTimeSpan, throwOnTimeout: true, cancellationToken);
+
+    /// <summary>
+    /// Acquires the lock for reading, waiting in FIFO order if necessary, and fails with
+    /// <see cref="TimeoutException"/> if read access is not granted within <paramref name="timeout"/>.
+    /// </summary>
+    /// <param name="timeout">
+    /// How long to wait: <see cref="Timeout.InfiniteTimeSpan"/> to wait indefinitely, <see cref="TimeSpan.Zero"/>
+    /// to try only once (failing immediately, without queuing, if read access is not available), or a value up
+    /// to 4294967294 milliseconds. Measured with the lock's <see cref="TimeProvider"/>.
+    /// </param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>
+    /// A task that completes with a <see cref="ReadReleaser"/> once read access is granted; dispose it to
+    /// release. Completes synchronously when no writer holds the lock and no one is queued.
+    /// </returns>
+    /// <remarks>
+    /// <para>If read access is granted at the same moment the timeout elapses or the token is canceled, exactly
+    /// one outcome wins: either the task completes with an acquired releaser (which the caller then owns and
+    /// must dispose) or it fails and the caller never held the lock.</para>
+    /// <para>A waiting call creates its timeout timer with the lock's <see cref="TimeProvider"/> before
+    /// returning. If the time provider throws, the exception propagates synchronously from this call (not
+    /// through the returned task) and no request is left queued.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="timeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or greater
+    /// than 4294967294 milliseconds. Thrown synchronously, before any other check and without changing state.
+    /// </exception>
+    /// <exception cref="TimeoutException">Read access was not granted within <paramref name="timeout"/>.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before read access was granted (also when it is
+    /// already canceled on entry, even if the lock is available).
+    /// </exception>
+    [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = "See ReadLockAsync(CancellationToken).")]
+    public ValueTask<ReadReleaser> ReadLockAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        Validation.ThrowIfInvalidTimeout(timeout, nameof(timeout));
+        return AcquireReadAsync(timeout, throwOnTimeout: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// Tries to acquire the lock for reading, waiting in FIFO order for at most <paramref name="timeout"/>.
+    /// </summary>
+    /// <param name="timeout">
+    /// How long to wait: <see cref="Timeout.InfiniteTimeSpan"/> to wait indefinitely, <see cref="TimeSpan.Zero"/>
+    /// to try only once (completing immediately, without queuing, if read access is not available), or a value
+    /// up to 4294967294 milliseconds. Measured with the lock's <see cref="TimeProvider"/>.
+    /// </param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>
+    /// A task that completes with an acquired <see cref="ReadReleaser"/> once read access is granted, or with a
+    /// releaser whose <see cref="ReadReleaser.IsAcquired"/> is <see langword="false"/> if the timeout elapsed
+    /// first. Completes synchronously when no writer holds the lock and no one is queued.
+    /// </returns>
+    /// <remarks>
+    /// <para>If read access is granted at the same moment the timeout elapses or the token is canceled, exactly
+    /// one outcome wins: either the task completes with an acquired releaser (which the caller then owns and
+    /// must dispose) or the caller never held the lock.</para>
+    /// <para>A waiting call creates its timeout timer with the lock's <see cref="TimeProvider"/> before
+    /// returning. If the time provider throws, the exception propagates synchronously from this call (not
+    /// through the returned task) and no request is left queued.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="timeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or greater
+    /// than 4294967294 milliseconds. Thrown synchronously, before any other check and without changing state.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before read access was granted (also when it is
+    /// already canceled on entry, even if the lock is available).
+    /// </exception>
+    public ValueTask<ReadReleaser> TryReadLockAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        Validation.ThrowIfInvalidTimeout(timeout, nameof(timeout));
+        return AcquireReadAsync(timeout, throwOnTimeout: false, cancellationToken);
+    }
+
+    /// <summary>Acquires the lock for reading only if no writer holds it and no one is queued.</summary>
+    /// <param name="releaser">
+    /// On success, the releaser to dispose to release read access; otherwise a default releaser whose
+    /// <see cref="ReadReleaser.IsAcquired"/> is <see langword="false"/>.
+    /// </param>
+    /// <returns><see langword="true"/> if read access was acquired.</returns>
+    public bool TryReadLock(out ReadReleaser releaser)
+    {
+        lock (_sync)
+        {
+            if (TryAcquireLocked(RwMode.Read, out ulong token))
+            {
+                releaser = new ReadReleaser(this, token);
+                return true;
+            }
+        }
+
+        releaser = default;
+        return false;
+    }
+
+    /// <summary>Acquires the lock for writing (exclusively), waiting in FIFO order if necessary.</summary>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>
+    /// A task that completes with a <see cref="WriteReleaser"/> once write access is granted; dispose it to
+    /// release. Completes synchronously when the lock is not held and no one is queued.
+    /// </returns>
+    /// <remarks>
+    /// A holder of this lock (in any mode) must not call this method and await the result: the request waits
+    /// for the caller's own acquisition and never completes.
+    /// </remarks>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before write access was granted (also when it is
+    /// already canceled on entry, even if the lock is available).
+    /// </exception>
+    [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = "See ReadLockAsync(CancellationToken).")]
+    public ValueTask<WriteReleaser> WriteLockAsync(CancellationToken cancellationToken = default) =>
+        AcquireWriteAsync(Timeout.InfiniteTimeSpan, throwOnTimeout: true, cancellationToken);
+
+    /// <summary>
+    /// Acquires the lock for writing (exclusively), waiting in FIFO order if necessary, and fails with
+    /// <see cref="TimeoutException"/> if write access is not granted within <paramref name="timeout"/>.
+    /// </summary>
+    /// <param name="timeout">
+    /// How long to wait: <see cref="Timeout.InfiniteTimeSpan"/> to wait indefinitely, <see cref="TimeSpan.Zero"/>
+    /// to try only once (failing immediately, without queuing, if write access is not available), or a value up
+    /// to 4294967294 milliseconds. Measured with the lock's <see cref="TimeProvider"/>.
+    /// </param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>
+    /// A task that completes with a <see cref="WriteReleaser"/> once write access is granted; dispose it to
+    /// release. Completes synchronously when the lock is not held and no one is queued.
+    /// </returns>
+    /// <remarks>
+    /// <para>If write access is granted at the same moment the timeout elapses or the token is canceled,
+    /// exactly one outcome wins: either the task completes with an acquired releaser (which the caller then
+    /// owns and must dispose) or it fails and the caller never held the lock.</para>
+    /// <para>A waiting call creates its timeout timer with the lock's <see cref="TimeProvider"/> before
+    /// returning. If the time provider throws, the exception propagates synchronously from this call (not
+    /// through the returned task) and no request is left queued.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="timeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or greater
+    /// than 4294967294 milliseconds. Thrown synchronously, before any other check and without changing state.
+    /// </exception>
+    /// <exception cref="TimeoutException">Write access was not granted within <paramref name="timeout"/>.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before write access was granted (also when it is
+    /// already canceled on entry, even if the lock is available).
+    /// </exception>
+    [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = "See ReadLockAsync(CancellationToken).")]
+    public ValueTask<WriteReleaser> WriteLockAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        Validation.ThrowIfInvalidTimeout(timeout, nameof(timeout));
+        return AcquireWriteAsync(timeout, throwOnTimeout: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// Tries to acquire the lock for writing (exclusively), waiting in FIFO order for at most
+    /// <paramref name="timeout"/>.
+    /// </summary>
+    /// <param name="timeout">
+    /// How long to wait: <see cref="Timeout.InfiniteTimeSpan"/> to wait indefinitely, <see cref="TimeSpan.Zero"/>
+    /// to try only once (completing immediately, without queuing, if write access is not available), or a value
+    /// up to 4294967294 milliseconds. Measured with the lock's <see cref="TimeProvider"/>.
+    /// </param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>
+    /// A task that completes with an acquired <see cref="WriteReleaser"/> once write access is granted, or with
+    /// a releaser whose <see cref="WriteReleaser.IsAcquired"/> is <see langword="false"/> if the timeout elapsed
+    /// first. Completes synchronously when the lock is not held and no one is queued.
+    /// </returns>
+    /// <remarks>
+    /// <para>If write access is granted at the same moment the timeout elapses or the token is canceled,
+    /// exactly one outcome wins: either the task completes with an acquired releaser (which the caller then
+    /// owns and must dispose) or the caller never held the lock.</para>
+    /// <para>A waiting call creates its timeout timer with the lock's <see cref="TimeProvider"/> before
+    /// returning. If the time provider throws, the exception propagates synchronously from this call (not
+    /// through the returned task) and no request is left queued.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="timeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or greater
+    /// than 4294967294 milliseconds. Thrown synchronously, before any other check and without changing state.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before write access was granted (also when it is
+    /// already canceled on entry, even if the lock is available).
+    /// </exception>
+    public ValueTask<WriteReleaser> TryWriteLockAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        Validation.ThrowIfInvalidTimeout(timeout, nameof(timeout));
+        return AcquireWriteAsync(timeout, throwOnTimeout: false, cancellationToken);
+    }
+
+    /// <summary>Acquires the lock for writing only if it is not held and no one is queued.</summary>
+    /// <param name="releaser">
+    /// On success, the releaser to dispose to release write access; otherwise a default releaser whose
+    /// <see cref="WriteReleaser.IsAcquired"/> is <see langword="false"/>.
+    /// </param>
+    /// <returns><see langword="true"/> if write access was acquired.</returns>
+    public bool TryWriteLock(out WriteReleaser releaser)
+    {
+        lock (_sync)
+        {
+            if (TryAcquireLocked(RwMode.Write, out ulong token))
+            {
+                releaser = new WriteReleaser(this, token);
+                return true;
+            }
+        }
+
+        releaser = default;
+        return false;
+    }
+
+    /// <summary>Completes the grants collected under the lock. Call only after leaving the lock.</summary>
+    private static void CompleteGrants(List<(IRwWaiter Waiter, ulong Token)>? granted)
+    {
+        if (granted is null)
+        {
+            return;
+        }
+
+        foreach (var (waiter, token) in granted)
+        {
+            waiter.CompleteGranted(token);
+        }
+    }
+
+    private static ValueTask<THandle> FailImmediately<THandle>(bool throwOnTimeout) =>
+        throwOnTimeout
+            ? new ValueTask<THandle>(Task.FromException<THandle>(new TimeoutException()))
+            : default;
+
+    /// <summary>
+    /// Shared read acquisition path; <paramref name="timeout"/> is already validated. Order of checks as in
+    /// AsyncLock: canceled token, fast path, zero timeout (fails without a waiter or timer), then enqueue and arm.
+    /// Keep in sync with <see cref="AcquireWriteAsync"/> and AsyncLock.AcquireAsync.
+    /// </summary>
+    private ValueTask<ReadReleaser> AcquireReadAsync(TimeSpan timeout, bool throwOnTimeout, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new ValueTask<ReadReleaser>(Task.FromCanceled<ReadReleaser>(cancellationToken));
+        }
+
+        ReadWaiter? waiter = null;
+        lock (_sync)
+        {
+            if (TryAcquireLocked(RwMode.Read, out ulong token))
+            {
+                return new ValueTask<ReadReleaser>(new ReadReleaser(this, token));
+            }
+
+            if (timeout != TimeSpan.Zero)
+            {
+                waiter = new ReadWaiter(this) { ThrowOnTimeout = throwOnTimeout };
+                _queue.Enqueue(waiter);
+            }
+        }
+
+        return waiter is null
+            ? FailImmediately<ReadReleaser>(throwOnTimeout)
+            : WaitAsync(waiter, timeout, cancellationToken);
+    }
+
+    /// <summary>Shared write acquisition path. Keep in sync with <see cref="AcquireReadAsync"/>.</summary>
+    private ValueTask<WriteReleaser> AcquireWriteAsync(TimeSpan timeout, bool throwOnTimeout, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new ValueTask<WriteReleaser>(Task.FromCanceled<WriteReleaser>(cancellationToken));
+        }
+
+        WriteWaiter? waiter = null;
+        lock (_sync)
+        {
+            if (TryAcquireLocked(RwMode.Write, out ulong token))
+            {
+                return new ValueTask<WriteReleaser>(new WriteReleaser(this, token));
+            }
+
+            if (timeout != TimeSpan.Zero)
+            {
+                waiter = new WriteWaiter(this) { ThrowOnTimeout = throwOnTimeout };
+                _queue.Enqueue(waiter);
+            }
+        }
+
+        return waiter is null
+            ? FailImmediately<WriteReleaser>(throwOnTimeout)
+            : WaitAsync(waiter, timeout, cancellationToken);
+    }
+
+    /// <summary>Hook, arm (when needed) and hand out the task of a freshly enqueued waiter.</summary>
+    private ValueTask<THandle> WaitAsync<THandle>(RwWaiter<THandle> waiter, TimeSpan timeout, CancellationToken cancellationToken)
+        where THandle : struct, IDisposable
+    {
+        TestHooks.Hit(HookPoint.AfterEnqueue, waiter);
+
+        if (cancellationToken.CanBeCanceled || timeout != Timeout.InfiniteTimeSpan)
+        {
+            Arm(waiter, timeout, cancellationToken);
+        }
+
+        return new ValueTask<THandle>(waiter.Task);
+    }
+
+    /// <summary>
+    /// Attaches cancellation/timeout to an enqueued waiter. If arming throws, the waiter is withdrawn (which
+    /// re-runs the grant computation) before the exception propagates. Keep in sync with AsyncLock.Arm.
+    /// </summary>
+    private void Arm<THandle>(RwWaiter<THandle> waiter, TimeSpan timeout, CancellationToken cancellationToken)
+        where THandle : struct, IDisposable
+    {
+        try
+        {
+            WaitArming.Arm(waiter, _sync, cancellationToken, timeout, _timeProvider);
+        }
+        catch
+        {
+            // Not armed. Withdraw the waiter; a synchronous cancellation callback may already have removed
+            // (and cancelled) it, or a concurrent release may already have granted it.
+            bool removed;
+            List<(IRwWaiter Waiter, ulong Token)>? granted = null;
+            lock (_sync)
+            {
+                removed = _queue.Remove(waiter);
+                if (removed)
+                {
+                    granted = CollectGrantsLocked();
+                }
+            }
+
+            CompleteGrants(granted);
+
+            if (!removed)
+            {
+                // If it was granted, nobody will ever see the releaser: release it once it is delivered.
+                _ = waiter.Task.ContinueWith(
+                    static t => t.Result.Dispose(),
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Releases a read acquisition; a stale, repeated or zero token changes nothing.</summary>
+    private void ReleaseRead(ulong token)
+    {
+        List<(IRwWaiter Waiter, ulong Token)>? granted;
+        lock (_sync)
+        {
+            if (token == 0 || !_readTokens.Remove(token))
+            {
+                return;
+            }
+
+            granted = CollectGrantsLocked();
+        }
+
+        CompleteGrants(granted);
+    }
+
+    /// <summary>Releases a write acquisition; a stale, repeated or zero token changes nothing.</summary>
+    private void ReleaseWrite(ulong token)
+    {
+        List<(IRwWaiter Waiter, ulong Token)>? granted;
+        lock (_sync)
+        {
+            if (token == 0 || token != _writeToken)
+            {
+                return;
+            }
+
+            _writeToken = 0;
+            granted = CollectGrantsLocked();
+        }
+
+        CompleteGrants(granted);
+    }
+
+    /// <summary>
+    /// Immediate acquisition: succeeds only if <paramref name="mode"/> is compatible with the current holders
+    /// AND no request is queued (no barging). Caller holds <see cref="_sync"/>.
+    /// </summary>
+    private bool TryAcquireLocked(RwMode mode, out ulong token)
+    {
+        if (_queue.IsEmpty && CanEnterLocked(mode))
+        {
+            token = EnterLocked(mode);
+            return true;
+        }
+
+        token = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a request of <paramref name="mode"/> is compatible with the current holders. Caller holds
+    /// <see cref="_sync"/>.
+    /// </summary>
+    private bool CanEnterLocked(RwMode mode)
+    {
+        // Upgradeable mode and pending upgrades are not supported yet; when they are, a pending upgrade blocks
+        // every request here (it ranks ahead of the queue).
+        return mode switch
+        {
+            RwMode.Read => _writeToken == 0,
+            RwMode.Write => _writeToken == 0 && _readTokens.Count == 0,
+            _ => false,
+        };
+    }
+
+    /// <summary>Records a new holder of <paramref name="mode"/> and returns its token. Caller holds <see cref="_sync"/>.</summary>
+    private ulong EnterLocked(RwMode mode)
+    {
+        ulong token = ++_lastToken;
+        if (mode == RwMode.Write)
+        {
+            _writeToken = token;
+        }
+        else
+        {
+            _readTokens.Add(token);
+        }
+
+        return token;
+    }
+
+    /// <summary>
+    /// Grant computation: while the queue head is compatible with the current holders, dequeue it, make it a
+    /// holder and add it to <paramref name="granted"/>; stop at the first incompatible head (nothing behind it is
+    /// granted). Run after every release and every waiter removal. Caller holds <see cref="_sync"/> and
+    /// completes <paramref name="granted"/> only after leaving it.
+    /// </summary>
+    private void GrantLocked(List<(IRwWaiter Waiter, ulong Token)> granted)
+    {
+        while (_queue.Head is { } head && CanEnterLocked(head.Mode))
+        {
+            _ = _queue.Dequeue();
+            granted.Add((head, EnterLocked(head.Mode)));
+        }
+    }
+
+    /// <summary>
+    /// Runs <see cref="GrantLocked"/>, allocating the result list only when the head can be granted.
+    /// Returns <see langword="null"/> if nothing was granted. Caller holds <see cref="_sync"/>.
+    /// </summary>
+    private List<(IRwWaiter Waiter, ulong Token)>? CollectGrantsLocked()
+    {
+        if (_queue.Head is not { } head || !CanEnterLocked(head.Mode))
+        {
+            return null;
+        }
+
+        var granted = new List<(IRwWaiter Waiter, ulong Token)>();
+        GrantLocked(granted);
+        return granted;
+    }
+
+    /// <summary>A queued request completing with <typeparamref name="THandle"/>.</summary>
+    private abstract class RwWaiter<THandle> : Waiter<THandle>, IRwWaiter
+        where THandle : struct, IDisposable
+    {
+        private readonly AsyncReaderWriterLock _owner;
+
+        protected RwWaiter(AsyncReaderWriterLock owner)
+        {
+            _owner = owner;
+        }
+
+        public abstract RwMode Mode { get; }
+
+        /// <remarks>Keep in sync with AsyncLock.Release (complete first, then disarm).</remarks>
+        public void CompleteGranted(ulong token)
+        {
+            // Armed is stable here: it is set only under the owner's lock while the waiter is queued, and the
+            // grantor dequeued it under that lock before calling this.
+            bool armed = Armed;
+
+            TestHooks.Hit(HookPoint.BeforeComplete, this);
+
+            // Complete first, then disarm: ownership is delivered even if disarming misbehaves. A cancellation
+            // or timeout callback that fires in between finds the waiter dequeued and does nothing.
+            TrySetResult(CreateHandle(_owner, token));
+
+            if (armed)
+            {
+                WaitArming.Disarm(this, fromCancellationCallback: false);
+            }
+        }
+
+        // Keep in sync with AsyncLock.LockWaiter.Abort; additionally re-runs the grant computation, because
+        // removing a waiter (e.g. a writer at the head) can make the requests behind it grantable.
+        internal override void Abort(AbortReason reason, bool fromCancellationCallback)
+        {
+            bool removed;
+            bool armed;
+            List<(IRwWaiter Waiter, ulong Token)>? granted = null;
+            lock (_owner._sync)
+            {
+                removed = _owner._queue.Remove(this);
+                armed = removed && Armed;
+                if (removed)
+                {
+                    granted = _owner.CollectGrantsLocked();
+                }
+            }
+
+            if (!removed)
+            {
+                // Already granted or aborted by someone else.
+                return;
+            }
+
+            TestHooks.Hit(HookPoint.BeforeAbortComplete, this);
+
+            // Complete first, then disarm (same order as a grant).
+            if (reason == AbortReason.Canceled)
+            {
+                TrySetCanceled(Token);
+            }
+            else if (ThrowOnTimeout)
+            {
+                TrySetException(new TimeoutException());
+            }
+            else
+            {
+                TrySetResult(default);
+            }
+
+            if (armed)
+            {
+                WaitArming.Disarm(this, fromCancellationCallback);
+            }
+
+            CompleteGrants(granted);
+        }
+
+        protected abstract THandle CreateHandle(AsyncReaderWriterLock owner, ulong token);
+    }
+
+    private sealed class ReadWaiter(AsyncReaderWriterLock owner) : RwWaiter<ReadReleaser>(owner)
+    {
+        public override RwMode Mode => RwMode.Read;
+
+        protected override ReadReleaser CreateHandle(AsyncReaderWriterLock owner, ulong token) => new(owner, token);
+    }
+
+    private sealed class WriteWaiter(AsyncReaderWriterLock owner) : RwWaiter<WriteReleaser>(owner)
+    {
+        public override RwMode Mode => RwMode.Write;
+
+        protected override WriteReleaser CreateHandle(AsyncReaderWriterLock owner, ulong token) => new(owner, token);
+    }
+}

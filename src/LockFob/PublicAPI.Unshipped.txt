@@ -25,3 +25,25 @@ LockFob.AsyncKeyedLock<TKey>.Releaser.IsAcquired.get -> bool
 LockFob.AsyncKeyedLock<TKey>.Releaser.Releaser() -> void
 LockFob.AsyncKeyedLock<TKey>.TryLock(TKey key, out LockFob.AsyncKeyedLock<TKey>.Releaser releaser) -> bool
 LockFob.AsyncKeyedLock<TKey>.TryLockAsync(TKey key, System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncKeyedLock<TKey>.Releaser>
+LockFob.AsyncReaderWriterLock
+LockFob.AsyncReaderWriterLock.AsyncReaderWriterLock() -> void
+LockFob.AsyncReaderWriterLock.AsyncReaderWriterLock(System.TimeProvider! timeProvider) -> void
+LockFob.AsyncReaderWriterLock.CurrentReadCount.get -> int
+LockFob.AsyncReaderWriterLock.IsReadHeld.get -> bool
+LockFob.AsyncReaderWriterLock.IsWriteHeld.get -> bool
+LockFob.AsyncReaderWriterLock.ReadLockAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.ReadReleaser>
+LockFob.AsyncReaderWriterLock.ReadLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.ReadReleaser>
+LockFob.AsyncReaderWriterLock.ReadReleaser
+LockFob.AsyncReaderWriterLock.ReadReleaser.Dispose() -> void
+LockFob.AsyncReaderWriterLock.ReadReleaser.IsAcquired.get -> bool
+LockFob.AsyncReaderWriterLock.ReadReleaser.ReadReleaser() -> void
+LockFob.AsyncReaderWriterLock.TryReadLock(out LockFob.AsyncReaderWriterLock.ReadReleaser releaser) -> bool
+LockFob.AsyncReaderWriterLock.TryReadLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.ReadReleaser>
+LockFob.AsyncReaderWriterLock.TryWriteLock(out LockFob.AsyncReaderWriterLock.WriteReleaser releaser) -> bool
+LockFob.AsyncReaderWriterLock.TryWriteLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.WriteReleaser>
+LockFob.AsyncReaderWriterLock.WriteLockAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.WriteReleaser>
+LockFob.AsyncReaderWriterLock.WriteLockAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<LockFob.AsyncReaderWriterLock.WriteReleaser>
+LockFob.AsyncReaderWriterLock.WriteReleaser
+LockFob.AsyncReaderWriterLock.WriteReleaser.Dispose() -> void
+LockFob.AsyncReaderWriterLock.WriteReleaser.IsAcquired.get -> bool
+LockFob.AsyncReaderWriterLock.WriteReleaser.WriteReleaser() -> void
