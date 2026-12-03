@@ -21,8 +21,13 @@ internal static class Workloads
     public static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(10);
     public static readonly TimeSpan LongTimeout = TimeSpan.FromSeconds(30);
 
-    private static void Work() => Thread.SpinWait(8);
+    /// <summary>The critical-section body, identical in validation and timed runs. Long enough (a few hundred ns to ~1 us)
+    /// that two holders inside at once would plausibly overlap and trip the oracle.</summary>
+    private static void Work() => Thread.SpinWait(64);
 
+    // Uncontended bodies are single-threaded and complete synchronously, so the oracle can only confirm that
+    // enter/exit pair up; they validate postconditions (no throw, no hang), not concurrent exclusion. Their critical
+    // section is deliberately empty because the timed result is the bare acquire/release cost.
     public static async Task MutexUncontended(IMutexAdapter l, Oracle? o)
     {
         for (int i = 0; i < UncontendedOps; i++)
@@ -102,6 +107,7 @@ internal static class Workloads
 
         int r = flag.HolderReleased ? 1 : 2;
         o?.Enter();
+        Work();
         o?.Exit();
         h.Dispose();
         return r;
@@ -142,6 +148,7 @@ internal static class Workloads
         }
 
         o?.Enter();
+        Work();
         o?.Exit();
         h.Dispose();
         return true;
@@ -154,10 +161,18 @@ internal static class Workloads
     /// <summary>High-cardinality churn: every operation uses a key that was never used before (entry create + remove per op).</summary>
     public static Task KeyedChurn(IKeyedAdapter l, Oracle? o) => KeyedRun(l, o, (w, i, _) => (w * KeyedOpsPerWorker) + i);
 
+    /// <summary>
+    /// Validation-only: churn with contention. All workers step through the same sequence of keys, so each key is
+    /// created, contended by several workers at once, and removed - exercising the per-key oracle, which the
+    /// never-reused-key <see cref="KeyedChurn"/> body cannot (there no two operations ever share a key).
+    /// </summary>
+    public static Task KeyedChurnContended(IKeyedAdapter l, Oracle? o) => KeyedRun(l, o, (_, i, _) => i);
+
     public static int KeyedOracleSpace(string scenario) => scenario switch
     {
         nameof(KeyedHot) => 1,
         nameof(KeyedUniform) => UniformKeySpace,
+        nameof(KeyedChurnContended) => KeyedOpsPerWorker,
         _ => KeyedWorkers * KeyedOpsPerWorker,
     };
 

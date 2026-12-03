@@ -6,6 +6,11 @@ namespace LockFob.Benchmarks;
 internal sealed record ValidationResult(string Library, string Scenario, bool ThirdParty, string? Failure)
 {
     public bool Ok => Failure is null;
+
+    /// <summary>A documented library behaviour (e.g. a cancel/grant race) rather than a defect; reported separately.</summary>
+    public bool IsNote => Failure is not null && Failure.StartsWith("NOTE:", StringComparison.Ordinal);
+
+    public bool IsViolation => Failure is not null && !IsNote;
 }
 
 /// <summary>
@@ -42,10 +47,13 @@ internal static class Validation
             {
                 var o = new Oracle();
                 var (cancelled, acquired, whileHeld) = await Workloads.MutexCancelHeavy(lib.Create(), o);
+                // A cancelled waiter that is still granted is a cancel/grant race. For third-party libraries that is a
+                // NOTE (variable work per run); for LockFob it is a violation (cancellation must win deterministically).
+                string prefix = lib.ThirdParty ? "NOTE: cancel/grant race - cancelled waiter may still be granted; work varies per run: " : string.Empty;
                 return OracleFailure(o)
                     ?? (whileHeld > 0 ? $"{whileHeld} waiter(s) acquired while the holder still held the lock" : null)
                     ?? (cancelled != Workloads.CancelWaiters * 3 / 4 || acquired != Workloads.CancelWaiters / 4
-                        ? $"expected {Workloads.CancelWaiters * 3 / 4} cancelled + {Workloads.CancelWaiters / 4} acquired, got {cancelled} + {acquired}"
+                        ? $"{prefix}expected {Workloads.CancelWaiters * 3 / 4} cancelled + {Workloads.CancelWaiters / 4} acquired, got {cancelled} + {acquired}"
                         : null);
             });
             await Check(results, lib.Name, lib.ThirdParty, "timeout-heavy", async () =>
@@ -65,6 +73,9 @@ internal static class Validation
                 (nameof(Workloads.KeyedHot), Workloads.KeyedHot),
                 (nameof(Workloads.KeyedUniform), Workloads.KeyedUniform),
                 (nameof(Workloads.KeyedChurn), Workloads.KeyedChurn),
+                // Validation-only pre-pass: KeyedChurn uses never-reused keys, so its oracle cannot fire; the
+                // KeyedChurnContended pass re-uses each key across all workers so exclusion + entry removal are exercised.
+                (nameof(Workloads.KeyedChurnContended), Workloads.KeyedChurnContended),
             })
             {
                 await Check(results, lib.Name, lib.ThirdParty, name, async () =>
@@ -124,6 +135,6 @@ internal static class Validation
 
         var r = new ValidationResult(library, scenario, thirdParty, failure);
         results.Add(r);
-        Console.WriteLine($"  [{(r.Ok ? "ok  " : thirdParty ? "THIRD-PARTY VIOLATION" : "LOCKFOB VIOLATION")}] {library} / {scenario}{(r.Ok ? string.Empty : ": " + failure)}");
+        Console.WriteLine($"  [{(r.Ok ? "ok  " : r.IsNote ? "NOTE" : thirdParty ? "THIRD-PARTY VIOLATION" : "LOCKFOB VIOLATION")}] {library} / {scenario}{(r.Ok ? string.Empty : ": " + failure)}");
     }
 }
