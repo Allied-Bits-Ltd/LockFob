@@ -117,10 +117,60 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     [Fact]
     public void UnimplementedLauncher_FailsClearly()
     {
-        HostEntry entry = ConsoleDefault with { Launcher = LauncherKind.Browser };
+        HostEntry entry = ConsoleDefault with { Launcher = LauncherKind.MacApp };
         NotSupportedException ex = Assert.Throws<NotSupportedException>(() => HostRunCache.CreateLauncher(entry, console.RepoRoot));
         Assert.Contains("Console/default", ex.Message);
-        Assert.Contains("Browser", ex.Message);
+        Assert.Contains("MacApp", ex.Message);
+    }
+
+    [Fact]
+    public async Task NoBrowser_FailsWithMessage()
+    {
+        HostEntry entry = HostCatalog.Find("BlazorWasm", "default");
+        string site = Path.Combine(Path.GetTempPath(), "lockfob-no-browser-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(site);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(site, "index.html"), "<!DOCTYPE html>", TestContext.Current.CancellationToken);
+            var launcher = new BrowserLauncher(console.RepoRoot, browsers: []);
+            HostRun run = await launcher.RunAsync(entry, new ManifestHost("BlazorWasm", "default", "built", site, null),
+                TestContext.Current.CancellationToken);
+            Assert.Null(run.Report);
+            Assert.Equal("BlazorWasm/default: no supported browser found (Edge, Chrome, Firefox)", run.Failure);
+            Assert.Null(launcher.LastProcessId);
+            Assert.Contains(run.Failure, Expectations.Verify(entry, run));
+        }
+        finally
+        {
+            Directory.Delete(site, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SilentPage_BrowserIsKilledAndFails()
+    {
+        if (BrowserLauncher.Find(BrowserLauncher.DefaultBrowsers()) is null)
+            Assert.Skip(BrowserLauncher.NoBrowserMessage);
+        HostEntry entry = HostCatalog.Find("BlazorWasm", "default");
+        string site = Path.Combine(Path.GetTempPath(), "lockfob-silent-page-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(site);
+        try
+        {
+            // A page that never posts its report.
+            await File.WriteAllTextAsync(Path.Combine(site, "index.html"), "<!DOCTYPE html><p>silent</p>", TestContext.Current.CancellationToken);
+            var launcher = new BrowserLauncher(console.RepoRoot, TimeSpan.FromSeconds(10));
+            HostRun run = await launcher.RunAsync(entry, new ManifestHost("BlazorWasm", "default", "built", site, null),
+                TestContext.Current.CancellationToken);
+            Assert.Null(run.Report);
+            Assert.NotNull(run.Failure);
+            Assert.StartsWith("BlazorWasm/default timed out after 10 s", run.Failure);
+            Assert.NotNull(launcher.LastProcessId);
+            Assert.False(IsAlive(launcher.LastProcessId.Value), "browser still alive after the timeout");
+        }
+        finally
+        {
+            Directory.Delete(site, recursive: true);
+        }
     }
 
     [Fact]

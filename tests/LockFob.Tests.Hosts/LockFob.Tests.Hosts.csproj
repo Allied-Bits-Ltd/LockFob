@@ -11,6 +11,10 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
   </ItemGroup>
   <ItemGroup>
+    <!-- BrowserLauncher serves the Blazor WebAssembly host with an in-process Kestrel. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\LockFob.HostScenarios\LockFob.HostScenarios.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>

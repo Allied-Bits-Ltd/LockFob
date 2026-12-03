@@ -1,0 +1,326 @@
+// Copyright (c) Allied Bits Ltd.
+// Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
+
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using LockFob.HostScenarios;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
+
+namespace LockFob.Tests.Hosts.Launchers;
+
+internal enum BrowserKind
+{
+    Chromium,
+    Firefox,
+}
+
+/// <summary>A browser the launcher may use: absolute install paths to probe, then executable names looked up in PATH.</summary>
+internal sealed record BrowserCandidate(string Name, BrowserKind Kind, IReadOnlyList<string> KnownPaths, IReadOnlyList<string> PathNames);
+
+/// <summary>
+/// Runs a browser host (Blazor WebAssembly): serves the published <c>wwwroot</c> (the manifest path) with an
+/// in-process Kestrel on a free loopback port, together with <c>POST /report</c>; opens the page in a headless
+/// browser with a fresh temporary profile; waits for the page to post its report; kills the browser's process tree
+/// and deletes the profile. Browsers are tried in the order Edge, Chrome, Firefox. The report's own exit code is used.
+/// </summary>
+internal sealed class BrowserLauncher : IHostLauncher
+{
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(3);
+
+    public const string NoBrowserMessage = "no supported browser found (Edge, Chrome, Firefox)";
+
+    private readonly string _repoRoot;
+    private readonly TimeSpan _timeout;
+    private readonly IReadOnlyList<BrowserCandidate> _browsers;
+
+    /// <param name="timeout">Watchdog for the whole run; default 3 minutes.</param>
+    /// <param name="browsers">Browsers to look for, in order; default <see cref="DefaultBrowsers"/>.</param>
+    public BrowserLauncher(string repoRoot, TimeSpan? timeout = null, IReadOnlyList<BrowserCandidate>? browsers = null)
+    {
+        _repoRoot = repoRoot;
+        _timeout = timeout ?? DefaultTimeout;
+        _browsers = browsers ?? DefaultBrowsers();
+    }
+
+    /// <summary>Process id of the most recent browser (for self-tests).</summary>
+    public int? LastProcessId { get; private set; }
+
+    /// <summary>Name of the browser used by the most recent run.</summary>
+    public string? LastBrowser { get; private set; }
+
+    /// <summary>Edge, Chrome, Firefox with the known install locations of the current OS.</summary>
+    public static IReadOnlyList<BrowserCandidate> DefaultBrowsers()
+    {
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string[] edge, chrome, firefox;
+        if (OperatingSystem.IsWindows())
+        {
+            edge = [.. Under([pf86, pf, local], @"Microsoft\Edge\Application\msedge.exe")];
+            chrome = [.. Under([pf, pf86, local], @"Google\Chrome\Application\chrome.exe")];
+            firefox = [.. Under([pf, pf86], @"Mozilla Firefox\firefox.exe")];
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            edge = [.. Under(["/Applications", home + "/Applications"], "Microsoft Edge.app/Contents/MacOS/Microsoft Edge")];
+            chrome = [.. Under(["/Applications", home + "/Applications"], "Google Chrome.app/Contents/MacOS/Google Chrome")];
+            firefox = [.. Under(["/Applications", home + "/Applications"], "Firefox.app/Contents/MacOS/firefox")];
+        }
+        else
+        {
+            edge = ["/opt/microsoft/msedge/msedge", "/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable"];
+            chrome = ["/opt/google/chrome/chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable",
+                "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"];
+            firefox = ["/usr/bin/firefox", "/usr/lib/firefox/firefox", "/snap/bin/firefox"];
+        }
+        return
+        [
+            new("Edge", BrowserKind.Chromium, edge, ["msedge", "microsoft-edge"]),
+            new("Chrome", BrowserKind.Chromium, chrome, ["google-chrome", "chromium"]),
+            new("Firefox", BrowserKind.Firefox, firefox, ["firefox"]),
+        ];
+
+        static IEnumerable<string> Under(string[] roots, string relative)
+        {
+            foreach (string root in roots)
+                if (!string.IsNullOrEmpty(root))
+                    yield return Path.Combine(root, relative);
+        }
+    }
+
+    /// <summary>The first candidate found (known paths first, then PATH), or null.</summary>
+    public static (BrowserCandidate Browser, string Executable)? Find(IReadOnlyList<BrowserCandidate> browsers)
+    {
+        foreach (BrowserCandidate b in browsers)
+        {
+            foreach (string p in b.KnownPaths)
+                if (File.Exists(p))
+                    return (b, p);
+            foreach (string name in b.PathNames)
+            {
+                string? found = FindInPath(name);
+                if (found is not null)
+                    return (b, found);
+            }
+        }
+        return null;
+    }
+
+    private static string? FindInPath(string name)
+    {
+        string? path = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrEmpty(path))
+            return null;
+        string file = OperatingSystem.IsWindows() ? name + ".exe" : name;
+        foreach (string dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                string candidate = Path.Combine(dir.Trim('"'), file);
+                if (File.Exists(candidate))
+                    return candidate;
+            }
+            catch (ArgumentException)
+            {
+                // Malformed PATH entry.
+            }
+        }
+        return null;
+    }
+
+    public async Task<HostRun> RunAsync(HostEntry entry, ManifestHost built, CancellationToken ct)
+    {
+        string id = entry.Id;
+        if (string.IsNullOrEmpty(built.Path))
+            return new HostRun(null, -1, "", $"{id} has no path in the manifest");
+        string root = Path.GetFullPath(Path.IsPathRooted(built.Path) ? built.Path : Path.Combine(_repoRoot, built.Path));
+        if (!File.Exists(Path.Combine(root, "index.html")))
+            return new HostRun(null, -1, "", $"{id} published wwwroot not found (no index.html in {root})");
+
+        (BrowserCandidate Browser, string Executable)? browser = Find(_browsers);
+        if (browser is null)
+            return new HostRun(null, -1, "", $"{id}: {NoBrowserMessage}");
+        LastBrowser = browser.Value.Browser.Name;
+
+        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        watchdog.CancelAfter(_timeout);
+        var reported = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        WebApplication app = CreateServer(root, reported);
+        string profile = Path.Combine(Path.GetTempPath(), "lockfob-browser-" + Guid.NewGuid().ToString("N"));
+        var tail = new OutputTail(ProcessLauncher.TailLines);
+        try
+        {
+            await app.StartAsync(watchdog.Token).ConfigureAwait(false);
+            Uri pageUrl = PageUrl(app, entry.Variant);
+            Directory.CreateDirectory(profile);
+            ProcessStartInfo psi = StartInfo(browser.Value.Browser.Kind, browser.Value.Executable, profile, pageUrl);
+            using var process = new Process { StartInfo = psi };
+            process.OutputDataReceived += (_, e) => tail.Add(e.Data);
+            process.ErrorDataReceived += (_, e) => tail.Add(e.Data);
+            try
+            {
+                process.Start();
+            }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+            {
+                return new HostRun(null, -1, "", $"{id} could not start {LastBrowser} ({psi.FileName}): {ex.Message}");
+            }
+            LastProcessId = process.Id;
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            try
+            {
+                Task exited = process.WaitForExitAsync(watchdog.Token);
+                Task first = await Task.WhenAny(reported.Task, exited).ConfigureAwait(false);
+                if (first == exited)
+                    await exited.ConfigureAwait(false); // Throws on the watchdog.
+                if (!reported.Task.IsCompleted)
+                {
+                    string t = tail.ToString();
+                    return new HostRun(null, process.ExitCode, t, string.Create(CultureInfo.InvariantCulture,
+                        $"{id} {LastBrowser} exited with code {process.ExitCode} before the page posted its report. Output tail:\n{t}"));
+                }
+            }
+            catch (OperationCanceledException) when (watchdog.IsCancellationRequested)
+            {
+                ct.ThrowIfCancellationRequested();
+                string t = tail.ToString();
+                return new HostRun(null, -1, t, string.Create(CultureInfo.InvariantCulture,
+                    $"{id} timed out after {_timeout.TotalSeconds:0.###} s waiting for the page's report ({LastBrowser}); browser process tree killed. Output tail:\n{t}"));
+            }
+            finally
+            {
+                if (!process.HasExited)
+                    ProcessTree.Kill(process);
+            }
+
+            string json = await reported.Task.ConfigureAwait(false);
+            string output = tail.ToString();
+            try
+            {
+                HostReport report = HostReportReader.Parse(json);
+                return new HostRun(report, report.ExitCode, output, null);
+            }
+            catch (InvalidDataException ex)
+            {
+                return new HostRun(null, -1, output, $"{id} posted an unreadable report: {ex.Message}. Output tail:\n{output}");
+            }
+        }
+        finally
+        {
+            await app.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            await app.DisposeAsync().ConfigureAwait(false);
+            DeleteProfile(profile);
+        }
+    }
+
+    private static Uri PageUrl(WebApplication app, string variant)
+    {
+        IServerAddressesFeature addresses = app.Services.GetRequiredService<IServer>().Features.GetRequiredFeature<IServerAddressesFeature>();
+        var bound = new Uri(addresses.Addresses.First());
+        return new Uri(string.Create(CultureInfo.InvariantCulture,
+            $"http://127.0.0.1:{bound.Port}/?variant={Uri.EscapeDataString(variant)}"));
+    }
+
+    /// <summary>Kestrel on 127.0.0.1 (free port): <c>POST /report</c> completes <paramref name="reported"/>; everything else is a static file.</summary>
+    private static WebApplication CreateServer(string root, TaskCompletionSource<string> reported)
+    {
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = root,
+            WebRootPath = root,
+            EnvironmentName = "Production",
+        });
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel(o => o.Listen(IPAddress.Loopback, 0));
+        WebApplication app = builder.Build();
+        app.MapPost("/report", async (HttpContext context) =>
+        {
+            using var reader = new StreamReader(context.Request.Body);
+            string body = await reader.ReadToEndAsync(context.RequestAborted).ConfigureAwait(false);
+            reported.TrySetResult(body);
+            return Results.NoContent();
+        });
+        var types = new FileExtensionContentTypeProvider();
+        types.Mappings[".wasm"] = "application/wasm";
+        types.Mappings[".dat"] = "application/octet-stream";
+        types.Mappings[".blat"] = "application/octet-stream";
+        types.Mappings[".dll"] = "application/octet-stream";
+        types.Mappings[".pdb"] = "application/octet-stream";
+        types.Mappings[".webcil"] = "application/octet-stream";
+        types.Mappings[".json"] = "application/json";
+        types.Mappings[".js"] = "text/javascript";
+        types.Mappings[".mjs"] = "text/javascript";
+        var files = new PhysicalFileProvider(root);
+        app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = files,
+            ContentTypeProvider = types,
+            ServeUnknownFileTypes = true,
+            DefaultContentType = "application/octet-stream",
+        });
+        return app;
+    }
+
+    private static ProcessStartInfo StartInfo(BrowserKind kind, string executable, string profile, Uri url)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = executable,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        if (kind == BrowserKind.Firefox)
+        {
+            psi.ArgumentList.Add("-headless");
+            psi.ArgumentList.Add("-profile");
+            psi.ArgumentList.Add(profile);
+            // Never hand the URL to an already running Firefox.
+            psi.ArgumentList.Add("--new-instance");
+        }
+        else
+        {
+            psi.ArgumentList.Add("--headless=new");
+            psi.ArgumentList.Add("--disable-gpu");
+            psi.ArgumentList.Add("--user-data-dir=" + profile);
+            psi.ArgumentList.Add("--no-first-run");
+            psi.ArgumentList.Add("--no-default-browser-check");
+            // Page console messages go to stderr, i.e. into the output tail of a failure.
+            psi.ArgumentList.Add("--enable-logging=stderr");
+            psi.ArgumentList.Add("--v=0");
+        }
+        psi.ArgumentList.Add(url.AbsoluteUri);
+        return psi;
+    }
+
+    /// <summary>Deletes the temporary profile; a browser that just died may still hold files briefly.</summary>
+    private static void DeleteProfile(string profile)
+    {
+        for (int attempt = 0; attempt < 10 && Directory.Exists(profile); attempt++)
+        {
+            try
+            {
+                Directory.Delete(profile, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(500);
+            }
+        }
+    }
+}

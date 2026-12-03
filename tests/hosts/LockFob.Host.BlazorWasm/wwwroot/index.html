@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<!-- Copyright (c) Allied Bits Ltd.
+     Licensed under the Apache License, Version 2.0. See LICENSE in the project root. -->
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <title>LockFob Blazor WebAssembly host</title>
+    <base href="/" />
+    <link rel="preload" id="webassembly" />
+    <script type="importmap"></script>
+</head>
+<body>
+    <div id="app">Loading...</div>
+    <pre id="boot-error"></pre>
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js" autostart="false"></script>
+    <script>
+        // The .NET page reports its own results and harness errors. This only covers a runtime that never got as far
+        // as running the page: it posts a schema-1 report with harnessError so the orchestrator fails fast with a
+        // reason instead of waiting for its timeout.
+        function lockfobBootFailed(what) {
+            if (window.lockfobBootReported) return;
+            window.lockfobBootReported = true;
+            const message = 'Blazor WebAssembly failed to start: ' + what;
+            document.getElementById('boot-error').textContent = message;
+            const variant = new URLSearchParams(location.search).get('variant') || 'default';
+            const report = {
+                schema: 1, host: 'BlazorWasm', variant: variant, framework: '', architecture: '',
+                isBrowser: true, isMultithreaded: false, libraryTarget: '', contextType: null,
+                harnessError: message, scenarios: []
+            };
+            fetch('report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(report) });
+        }
+        // A failed download surfaces as an unhandled rejection rather than a rejected Blazor.start().
+        let lockfobStarted = false;
+        window.addEventListener('unhandledrejection', e => {
+            if (!lockfobStarted) lockfobBootFailed(String(e.reason && e.reason.stack || e.reason));
+        });
+        Blazor.start().then(() => { lockfobStarted = true; }, e => lockfobBootFailed(String(e && e.stack || e)));
+    </script>
+</body>
+</html>

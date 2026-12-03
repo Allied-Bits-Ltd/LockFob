@@ -78,6 +78,7 @@ internal static class HostCatalog
         new("ClassicAspNet", "net481", Windows, AspNetContext,
             Common("Classic.KeyedBurst", "Classic.ReaderWriterBurst", "Classic.AbortedRequests"),
             LibraryTarget(NetStandardTarget), LauncherKind.IisExpress) { BurstRequests = 100 },
+        new("BlazorWasm", "default", null, null, Common(), BrowserCheck, LauncherKind.Browser),
     ];
 
     public static IReadOnlyList<HostEntry> All => s_all;
@@ -88,6 +89,9 @@ internal static class HostCatalog
 
     private static Func<HostReport, string?> LibraryTarget(string expected) =>
         r => r.LibraryTarget == expected ? null : $"libraryTarget '{r.LibraryTarget}', expected '{expected}'";
+
+    private static string? BrowserCheck(HostReport r) =>
+        r.IsBrowser && !r.IsMultithreaded ? null : $"isBrowser {r.IsBrowser}, isMultithreaded {r.IsMultithreaded}; expected isBrowser true, isMultithreaded false";
 
     private static string? AotCheck(HostReport r) =>
         r.Framework.Contains(".NET", StringComparison.Ordinal) ? null : $"framework '{r.Framework}' does not contain '.NET'";

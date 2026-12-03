@@ -7,8 +7,8 @@
 .DESCRIPTION
   For the selected environment, builds or publishes every expected host variant to artifacts/hosts/<Host>/<Variant>/
   (Console variants share one build; WinForms/Wpf build one target framework per variant; ClassicAspNet is a site
-  directory served by IIS Express), records each as built, failed (with reason) or skipped (allow-listed, with
-  reason) in the manifest, then runs `dotnet test --project tests/LockFob.Tests.Hosts -c <Configuration>`.
+  directory served by IIS Express; BlazorWasm is a published wwwroot opened in a headless browser), records each as
+  built, failed (with reason) or skipped (allow-listed, with reason) in the manifest, then runs `dotnet test --project tests/LockFob.Tests.Hosts -c <Configuration>`.
   The manifest is written even when some builds failed; those rows then fail in the tests.
   Exits non-zero if any build failed or the tests failed.
   -Environment defaults from the OS (local-windows|local-linux|local-macos); ci-* when $env:CI is 'true'.
@@ -30,7 +30,10 @@ $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------------------------------------------------------
 # Expected host variants per environment ('Host/Variant'). Every expected variant must be built, or allow-listed below.
-$portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default', 'Worker/default', 'AspNetCore/default')
+# BlazorWasm needs a browser (Edge, Chrome or Firefox) at run time: a machine without one fails in the tests
+# ("no supported browser found"), unless an environment allow-lists the skip below.
+$portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default', 'Worker/default', 'AspNetCore/default',
+    'BlazorWasm/default')
 $windowsOnly = @('WinForms/net10', 'WinForms/net481', 'Wpf/net10', 'Wpf/net481', 'ClassicAspNet/net481')
 $ExpectedHosts = @{
     'local-windows' = $portable + $windowsOnly
@@ -68,6 +71,8 @@ $AllowedSkips = @{
 # Kind 'site' is a classic ASP.NET site: the project is published into <dir>/bin, its generated <Output>.config
 # (Web.config plus binding redirects) becomes <dir>/Web.config, SiteFiles are copied to <dir>, and the manifest path is
 # the site directory <dir>.
+# Kind 'wasm' is a Blazor WebAssembly app: the project is published to <dir> and the manifest path is the published
+# static site <dir>/<Output> (wwwroot), which the orchestrator serves and opens in a headless browser.
 # Prerequisite (optional) is a scriptblock returning $null when the host can be built and run here, else why not; such
 # a host is then skipped when allow-listed and fails otherwise.
 $HostBuilds = [ordered]@{
@@ -86,6 +91,7 @@ $HostBuilds = [ordered]@{
                              if ($IsWindows -and (Test-Path (Join-Path $env:ProgramFiles 'IIS Express/iisexpress.exe'))) { $null }
                              else { 'IIS Express not installed' }
                          } }
+    'BlazorWasm' = @{ Project = 'tests/hosts/LockFob.Host.BlazorWasm/LockFob.Host.BlazorWasm.csproj'; Kind = 'wasm'; Output = 'wwwroot' }
 }
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -133,6 +139,10 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
             Write-Host "==> $name : dotnet publish (classic ASP.NET site) -> $outDir"
             & dotnet publish $project -c $Configuration -o (Join-Path $outDir 'bin') --nologo | Out-Host
         }
+        elseif ($spec.Kind -eq 'wasm') {
+            Write-Host "==> $name : dotnet publish (Blazor WebAssembly) -> $outDir"
+            & dotnet publish $project -c $Configuration -o $outDir --nologo | Out-Host
+        }
         elseif ($framework) {
             Write-Host "==> $name : dotnet publish ($framework) -> $outDir"
             & dotnet publish $project -c $Configuration -f $framework -o $outDir --nologo | Out-Host
@@ -156,6 +166,9 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
             return @{ Status = 'failed'; Path = $null; Reason = "build output not found: $(Join-Path $outDir "bin/$($spec.Output)")" }
         }
         $output = $outDir
+    }
+    if ($spec.Kind -eq 'wasm' -and -not (Test-Path (Join-Path $output 'index.html'))) {
+        return @{ Status = 'failed'; Path = $null; Reason = "published index.html not found in $output" }
     }
     if (-not (Test-Path $output)) { return @{ Status = 'failed'; Path = $null; Reason = "build output not found: $output" } }
     $rel = [IO.Path]::GetRelativePath($root, $output) -replace '\\', '/'
