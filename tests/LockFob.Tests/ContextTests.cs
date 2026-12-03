@@ -5,13 +5,15 @@
 // would change which path (armed or not) a wait takes.
 #pragma warning disable xUnit1051
 
+using LockFob.HostScenarios;
+
 namespace LockFob.Tests;
 
 /// <summary>
-/// Ruling R11: the primitives make no assumption about the context their callers run in. Small scenarios for every
-/// primitive (contention, cancellation, timeout, nesting/upgrade) run under a single-threaded
-/// <see cref="SynchronizationContext"/> and under a non-default <see cref="TaskScheduler"/>; every continuation must
-/// come back to that context, and every scenario must complete (bounded).
+/// Ruling R11: the primitives make no assumption about the context their callers run in. The shared host scenarios
+/// (<see cref="CommonScenarios"/>: contention, cancellation, timeout, hand-off, nesting/upgrade for every primitive) run
+/// under a single-threaded <see cref="SynchronizationContext"/> and under a non-default <see cref="TaskScheduler"/>;
+/// every continuation must come back to that context, and every scenario must complete (bounded).
 /// </summary>
 public class ContextTests
 {
@@ -20,15 +22,17 @@ public class ContextTests
     [Fact]
     public async Task R11_FullSuiteScenarios_UnderSingleThreadedContext()
     {
-        var run = SingleThreadedSynchronizationContext.Run(context =>
-            ContextScenarios.RunAllAsync(() =>
+        HostReport? report = null;
+        var run = SingleThreadedSynchronizationContext.Run(async context =>
+            report = await ScenarioRunner.RunAsync("ContextTests", "single-threaded", new ScenarioEnvironment(() =>
             {
-                Assert.Same(context, SynchronizationContext.Current);
-                Assert.Equal(context.ThreadId, Environment.CurrentManagedThreadId);
-            }));
+                Check.True(SynchronizationContext.Current == context, "on the single-threaded context");
+                Check.Equal(context.ThreadId, Environment.CurrentManagedThreadId, "on the context's thread");
+            }, isSingleThreaded: false, canBlockThreads: false), CommonScenarios.All));
 
         Assert.True(await TestUtil.CompletesWithin(run, s_bound));
         await run;
+        AssertAllPassed(report);
     }
 
     [Fact]
@@ -37,246 +41,27 @@ public class ContextTests
         var pair = new ConcurrentExclusiveSchedulerPair();
         var scheduler = pair.ExclusiveScheduler;
         var run = Task.Factory.StartNew(
-            () => ContextScenarios.RunAllAsync(() =>
+            () => ScenarioRunner.RunAsync("ContextTests", "exclusive-scheduler", new ScenarioEnvironment(() =>
             {
-                Assert.Same(scheduler, TaskScheduler.Current);
-                Assert.Null(SynchronizationContext.Current);
-            }),
+                Check.True(TaskScheduler.Current == scheduler, "on the exclusive scheduler");
+                Check.True(SynchronizationContext.Current is null, "no synchronization context");
+            }, isSingleThreaded: false, canBlockThreads: true), CommonScenarios.All),
             CancellationToken.None,
             TaskCreationOptions.None,
             scheduler).Unwrap();
 
         Assert.True(await TestUtil.CompletesWithin(run, s_bound));
-        await run;
+        AssertAllPassed(await run);
 
         pair.Complete();
         Assert.True(await TestUtil.CompletesWithin(pair.Completion, s_bound));
     }
-}
 
-/// <summary>
-/// Smoke scenarios for all four primitives. Every await resumes on the ambient context (no
-/// <c>ConfigureAwait(false)</c>), and <c>assertContext</c> checks after each one that it did.
-/// </summary>
-internal static class ContextScenarios
-{
-    private const int Workers = 4;
-    private const int Rounds = 10;
-
-    internal static async Task RunAllAsync(Action assertContext)
+    private static void AssertAllPassed(HostReport? report)
     {
-        assertContext();
-        await AsyncLockAsync(assertContext);
-        assertContext();
-        await ReaderWriterAsync(assertContext);
-        assertContext();
-        await KeyedAsync(assertContext);
-        assertContext();
-        await ReentrantAsync(assertContext);
-        assertContext();
-    }
-
-    private static async Task AsyncLockAsync(Action assertContext)
-    {
-        var l = new AsyncLock();
-        int inside = 0;
-        await Task.WhenAll(Enumerable.Range(0, Workers).Select(_ => Worker()));
-        assertContext();
-        Assert.False(l.IsHeld);
-
-        // Cancellation and timeout of a queued wait.
-        var holder = await l.LockAsync();
-        assertContext();
-        using (var cts = new CancellationTokenSource())
-        {
-            var cancelled = l.LockAsync(cts.Token).AsTask();
-            cts.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
-            assertContext();
-        }
-
-        var timedOut = await l.TryLockAsync(TimeSpan.FromMilliseconds(20));
-        assertContext();
-        Assert.False(timedOut.IsAcquired);
-
-        var next = l.LockAsync().AsTask();
-        holder.Dispose();
-        (await next).Dispose();
-        assertContext();
-        Assert.False(l.IsHeld);
-
-        async Task Worker()
-        {
-            for (int i = 0; i < Rounds; i++)
-            {
-                using (await l.LockAsync())
-                {
-                    assertContext();
-                    Assert.Equal(1, ++inside);
-                    await Task.Yield();
-                    assertContext();
-                    inside--;
-                }
-            }
-        }
-    }
-
-    private static async Task ReaderWriterAsync(Action assertContext)
-    {
-        var l = new AsyncReaderWriterLock();
-        int readers = 0;
-        int writers = 0;
-        await Task.WhenAll(Enumerable.Range(0, Workers).Select(i => i % 2 == 0 ? Reader() : Writer()));
-        assertContext();
-        Assert.False(l.IsReadHeld);
-        Assert.False(l.IsWriteHeld);
-
-        // Upgrade waits for a reader; downgrade; timeout of a queued writer.
-        var u = await l.UpgradeableReadLockAsync();
-        assertContext();
-        var r = await l.ReadLockAsync();
-        assertContext();
-        var upgrade = u.UpgradeAsync().AsTask();
-        Assert.False(upgrade.IsCompleted);
-        r.Dispose();
-        var w = await upgrade;
-        assertContext();
-        Assert.True(l.IsWriteHeld);
-        w.Dispose();
-        u.Dispose();
-
-        var writer = await l.WriteLockAsync();
-        assertContext();
-        var timedOut = await l.TryReadLockAsync(TimeSpan.FromMilliseconds(20));
-        assertContext();
-        Assert.False(timedOut.IsAcquired);
-        var read = writer.DowngradeToRead();
-        Assert.True(l.IsReadHeld);
-        read.Dispose();
-        Assert.False(l.IsReadHeld);
-
-        async Task Reader()
-        {
-            for (int i = 0; i < Rounds; i++)
-            {
-                using (await l.ReadLockAsync())
-                {
-                    assertContext();
-                    Interlocked.Increment(ref readers);
-                    Assert.Equal(0, Volatile.Read(ref writers));
-                    await Task.Yield();
-                    assertContext();
-                    Interlocked.Decrement(ref readers);
-                }
-            }
-        }
-
-        async Task Writer()
-        {
-            for (int i = 0; i < Rounds; i++)
-            {
-                using (await l.WriteLockAsync())
-                {
-                    assertContext();
-                    Assert.Equal(1, Interlocked.Increment(ref writers));
-                    Assert.Equal(0, Volatile.Read(ref readers));
-                    await Task.Yield();
-                    assertContext();
-                    Interlocked.Decrement(ref writers);
-                }
-            }
-        }
-    }
-
-    private static async Task KeyedAsync(Action assertContext)
-    {
-        var l = new AsyncKeyedLock<int>();
-        var inside = new int[2];
-        await Task.WhenAll(Enumerable.Range(0, Workers).Select(i => Worker(i % 2)));
-        assertContext();
-        Assert.Equal(0, l.Count);
-
-        var holder = await l.LockAsync(1);
-        assertContext();
-        using (var cts = new CancellationTokenSource())
-        {
-            var cancelled = l.LockAsync(1, cts.Token).AsTask();
-            cts.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
-            assertContext();
-        }
-
-        var timedOut = await l.TryLockAsync(1, TimeSpan.FromMilliseconds(20));
-        assertContext();
-        Assert.False(timedOut.IsAcquired);
-        holder.Dispose();
-        Assert.Equal(0, l.Count);
-
-        async Task Worker(int key)
-        {
-            for (int i = 0; i < Rounds; i++)
-            {
-                using (await l.LockAsync(key))
-                {
-                    assertContext();
-                    Assert.Equal(1, Interlocked.Increment(ref inside[key]));
-                    await Task.Yield();
-                    assertContext();
-                    Interlocked.Decrement(ref inside[key]);
-                }
-            }
-        }
-    }
-
-    private static async Task ReentrantAsync(Action assertContext)
-    {
-        var l = new ReentrantAsyncLock();
-        int inside = 0;
-        await Task.WhenAll(Enumerable.Range(0, Workers).Select(_ => Worker()));
-        assertContext();
-        Assert.False(l.IsHeld);
-
-        // Deferred release: a stranger waits for the parent's active child, a cancelled nested wait leaves.
-        var parent = await l.LockAsync();
-        assertContext();
-        var child = await parent.LockNestedAsync();
-        assertContext();
-        var stranger = l.LockAsync().AsTask();
-        using (var cts = new CancellationTokenSource())
-        {
-            var cancelled = parent.LockNestedAsync(cts.Token).AsTask();
-            cts.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
-            assertContext();
-        }
-
-        var timedOut = await parent.TryLockNestedAsync(TimeSpan.FromMilliseconds(20));
-        assertContext();
-        Assert.Null(timedOut);
-        parent.Dispose();
-        Assert.False(stranger.IsCompleted);
-        child.Dispose();
-        (await stranger).Dispose();
-        assertContext();
-        Assert.False(l.IsHeld);
-
-        async Task Worker()
-        {
-            for (int i = 0; i < Rounds; i++)
-            {
-                using var scope = await l.LockAsync();
-                assertContext();
-                Assert.Equal(1, ++inside);
-                using (await scope.LockNestedAsync())
-                {
-                    assertContext();
-                    await Task.Yield();
-                    assertContext();
-                }
-
-                inside--;
-            }
-        }
+        Assert.NotNull(report);
+        Assert.Equal(CommonScenarios.Names, report.Scenarios.Select(s => s.Name));
+        Assert.All(report.Scenarios, s => Assert.True(s.Status == ScenarioStatus.Passed, $"{s.Name}: {s.Status} {s.Message}"));
     }
 }
 

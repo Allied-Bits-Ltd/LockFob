@@ -20,6 +20,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\LockFob\LockFob.csproj" />
+    <ProjectReference Include="..\LockFob.HostScenarios\LockFob.HostScenarios.csproj" />
     <Using Include="Xunit" />
     <!-- Same SyncLock alias as the library (Lock on net9+, object elsewhere) so tests can build owners. -->
     <Compile Include="..\..\src\LockFob\Internal\SyncLock.cs" Link="Internal\SyncLock.cs" />
