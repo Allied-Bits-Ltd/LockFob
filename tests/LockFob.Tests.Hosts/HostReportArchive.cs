@@ -10,8 +10,29 @@ namespace LockFob.Tests.Hosts;
 /// </summary>
 internal static class HostReportArchive
 {
+    private static readonly AsyncLocal<bool> s_matrixRun = new();
+
+    /// <summary>
+    /// Runs a launch of the test matrix (<see cref="HostRunCache"/>): only those archive their reports, so orchestrator
+    /// self-tests that launch hosts with filters or fake variants never overwrite or add files.
+    /// </summary>
+    public static async Task<T> RunAsMatrixAsync<T>(Func<Task<T>> launch)
+    {
+        s_matrixRun.Value = true;
+        try
+        {
+            return await launch().ConfigureAwait(false);
+        }
+        finally
+        {
+            s_matrixRun.Value = false;
+        }
+    }
+
     public static void Save(HostEntry entry, string json)
     {
+        if (!s_matrixRun.Value)
+            return;
         if (!string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.Ordinal))
             return;
         try
@@ -23,7 +44,7 @@ internal static class HostReportArchive
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir, $"{entry.Host}-{entry.Variant}.json"), json);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
         }
     }

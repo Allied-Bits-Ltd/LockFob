@@ -14,7 +14,7 @@ internal static class HostRunCache
     public static Task<HostRun> GetAsync(HostEntry entry, ManifestHost built, string repoRoot) =>
         s_runs.GetOrAdd(entry.Id, _ => new Lazy<Task<HostRun>>(
             // Not tied to any one test's token: the run is shared; the launcher's own watchdog bounds it.
-            () => CreateLauncher(entry, repoRoot).RunAsync(entry, built, CancellationToken.None))).Value;
+            () => HostReportArchive.RunAsMatrixAsync(() => CreateLauncher(entry, repoRoot).RunAsync(entry, built, CancellationToken.None)))).Value;
 
     /// <summary>The launcher for an entry. Kinds without an implementation fail (never skip).</summary>
     public static IHostLauncher CreateLauncher(HostEntry entry, string repoRoot) => entry.Launcher switch

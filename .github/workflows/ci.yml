@@ -199,7 +199,7 @@ jobs:
           name: host-results-windows
           path: |
             artifacts/hosts/manifest.json
-            artifacts/hosts-results/**  # includes reports/<Host>-<variant>.json
+            artifacts/hosts-results/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -241,7 +241,7 @@ jobs:
           name: host-results-linux
           path: |
             artifacts/hosts/manifest.json
-            artifacts/hosts-results/**  # includes reports/<Host>-<variant>.json
+            artifacts/hosts-results/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -277,6 +277,6 @@ jobs:
           name: host-results-macos
           path: |
             artifacts/hosts/manifest.json
-            artifacts/hosts-results/**  # includes reports/<Host>-<variant>.json
+            artifacts/hosts-results/**
           if-no-files-found: warn
           retention-days: 14
