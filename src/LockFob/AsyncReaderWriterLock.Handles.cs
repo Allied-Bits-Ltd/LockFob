@@ -219,6 +219,7 @@ public sealed partial class AsyncReaderWriterLock
         /// a releaser whose <see cref="WriteReleaser.IsAcquired"/> is <see langword="false"/> if the timeout elapsed
         /// first (the holder keeps upgradeable read access).
         /// </returns>
+        /// <remarks>See the type remarks for the upgrade rules and the deadlock to avoid.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">
         /// <paramref name="timeout"/> is out of range. Thrown synchronously, before any other check.
         /// </exception>
@@ -243,6 +244,10 @@ public sealed partial class AsyncReaderWriterLock
         /// On success, the releaser to dispose to return to upgradeable read mode; otherwise a default releaser.
         /// </param>
         /// <returns><see langword="true"/> if write access was acquired.</returns>
+        /// <remarks>
+        /// Never waits and never creates a timer. On failure the holder keeps upgradeable read access and no
+        /// upgrade is left pending.
+        /// </remarks>
         /// <exception cref="InvalidOperationException">
         /// This releaser is a default releaser or its acquisition was released, or the acquisition already has a
         /// pending or granted upgrade.

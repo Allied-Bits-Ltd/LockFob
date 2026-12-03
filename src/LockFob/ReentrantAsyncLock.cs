@@ -39,6 +39,21 @@ namespace LockFob;
 /// <para>Continuations of granted waits always run asynchronously, never inline on the thread that releases
 /// a scope. A scope may be disposed on any thread.</para>
 /// </remarks>
+/// <example>
+/// <para>Reenter through the scope you hold:</para>
+/// <code language="csharp">
+/// var reentrant = new ReentrantAsyncLock();
+///
+/// using (var outer = await reentrant.LockAsync(cancellationToken))
+/// {
+///     // reenter through the scope you hold, never by calling reentrant.LockAsync() again
+///     using (await outer.LockNestedAsync(cancellationToken))
+///     {
+///         // nested critical section
+///     }
+/// }
+/// </code>
+/// </example>
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "_root is the internal root node, never handed out; disposing it would be meaningless (it is never released) and it owns no resources.")]
 public sealed partial class ReentrantAsyncLock
 {
@@ -242,6 +257,11 @@ public sealed partial class ReentrantAsyncLock
     /// <summary>Acquires the lock at the root only if no scope is held and no one is waiting for it.</summary>
     /// <param name="scope">On success, the new top-level scope to dispose to release the lock; otherwise <see langword="null"/>.</param>
     /// <returns><see langword="true"/> if the lock was acquired.</returns>
+    /// <remarks>
+    /// Never waits, never queues and never creates a timer. Every caller of this method is a stranger, including
+    /// code that already holds a scope of this lock: it fails while any scope is held. To reenter, use
+    /// <see cref="Scope.TryLockNested"/> on the scope you hold.
+    /// </remarks>
     public bool TryLock([NotNullWhen(true)] out Scope? scope) => TryAcquire(_root, out scope);
 
     /// <summary>Immediate acquisition through <paramref name="parent"/> (the root or a scope).</summary>

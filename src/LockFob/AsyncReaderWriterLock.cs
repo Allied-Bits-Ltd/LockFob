@@ -44,6 +44,38 @@ namespace LockFob;
 /// than by upgrading) waits for itself. Do not acquire the lock recursively. Releasers may be
 /// disposed on any thread.</para>
 /// </remarks>
+/// <example>
+/// <para>Share read access, and upgrade atomically when a change turns out to be needed:</para>
+/// <code language="csharp">
+/// var rw = new AsyncReaderWriterLock();
+///
+/// using (await rw.ReadLockAsync(cancellationToken))
+/// {
+///     // any number of readers at once
+/// }
+///
+/// using (var upgradeable = await rw.UpgradeableReadLockAsync(cancellationToken))
+/// {
+///     // read first, then upgrade atomically if a change is needed
+///     using (await upgradeable.UpgradeAsync(cancellationToken))
+///     {
+///         // exclusive access
+///     }
+/// }
+/// </code>
+/// <para>Write, then keep reading without letting another writer in between:</para>
+/// <code language="csharp">
+/// using (var writer = await rw.WriteLockAsync(cancellationToken))
+/// {
+///     // update the shared state
+///
+///     using (writer.DowngradeToRead())
+///     {
+///         // keep reading; no other writer could have run in between
+///     }
+/// }
+/// </code>
+/// </example>
 public sealed partial class AsyncReaderWriterLock
 {
     private readonly SyncLock _sync = new();
@@ -361,6 +393,10 @@ public sealed partial class AsyncReaderWriterLock
     /// <see cref="ReadReleaser.IsAcquired"/> is <see langword="false"/>.
     /// </param>
     /// <returns><see langword="true"/> if read access was acquired.</returns>
+    /// <remarks>
+    /// Never waits, never queues and never creates a timer. Fails while anyone is queued or an upgrade is
+    /// pending, even if the request would be compatible with the current holders.
+    /// </remarks>
     public bool TryReadLock(out ReadReleaser releaser)
     {
         lock (_sync)
@@ -475,6 +511,7 @@ public sealed partial class AsyncReaderWriterLock
     /// <see cref="WriteReleaser.IsAcquired"/> is <see langword="false"/>.
     /// </param>
     /// <returns><see langword="true"/> if write access was acquired.</returns>
+    /// <remarks>Never waits, never queues and never creates a timer.</remarks>
     public bool TryWriteLock(out WriteReleaser releaser)
     {
         lock (_sync)

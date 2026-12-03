@@ -8,6 +8,13 @@
         "coyote"
       ],
       "rollForward": false
+    },
+    "docfx": {
+      "version": "2.78.3",
+      "commands": [
+        "docfx"
+      ],
+      "rollForward": true
     }
   }
 }
