@@ -104,7 +104,9 @@ internal sealed class MacAppLauncher : IHostLauncher
                 {
                     try
                     {
-                        HostReport late = HostReportReader.Parse(await File.ReadAllTextAsync(reportPath, ct).ConfigureAwait(false));
+                        string lateJson = await File.ReadAllTextAsync(reportPath, ct).ConfigureAwait(false);
+                        HostReportArchive.Save(entry, lateJson);
+                        HostReport late = HostReportReader.Parse(lateJson);
                         return new HostRun(late, late.ExitCode, $"NOTE: {timedOut} A complete report had been written; using it.\n{t}", null);
                     }
                     catch (Exception ex) when (ex is InvalidDataException or IOException)
@@ -123,7 +125,9 @@ internal sealed class MacAppLauncher : IHostLauncher
             }
             try
             {
-                HostReport report = HostReportReader.Parse(await File.ReadAllTextAsync(reportPath, ct).ConfigureAwait(false));
+                string json = await File.ReadAllTextAsync(reportPath, ct).ConfigureAwait(false);
+                HostReportArchive.Save(entry, json);
+                HostReport report = HostReportReader.Parse(json);
                 return new HostRun(report, report.ExitCode, output, null);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException)
@@ -187,12 +191,26 @@ internal sealed class MacAppLauncher : IHostLauncher
         if (killed > 0)
             return string.Create(CultureInfo.InvariantCulture, $"killed {killed} instance(s) found with lsappinfo (pid {string.Join(", ", pids)})");
 
-        (int pkillCode, _) = await RunToolAsync("/usr/bin/pkill", ["-9", "-f", app.TrimEnd('/') + "/Contents/MacOS/"], CancellationToken.None)
+        (int pkillCode, _) = await RunToolAsync("/usr/bin/pkill", ["-9", "-f", "^" + EscapeEre(app.TrimEnd('/')) + "/Contents/MacOS/"], CancellationToken.None)
             .ConfigureAwait(false);
-        return pkillCode == 0
-            ? "killed with pkill (lsappinfo found no pid)"
-            : string.Create(CultureInfo.InvariantCulture,
-                $"no pid found (lsappinfo find exit code {findCode}, {pids.Count} pid(s) listed, already gone: {pids.Count > 0}; pkill exit code {pkillCode})");
+        if (pkillCode == 0)
+            return "killed with pkill (lsappinfo found no pid)";
+        return pids.Count > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{pids.Count} pid(s) listed by lsappinfo but none killable, and pkill matched nothing (exit code {pkillCode})")
+            : string.Create(CultureInfo.InvariantCulture, $"no pid found (lsappinfo find exit code {findCode}; pkill exit code {pkillCode})");
+    }
+
+    /// <summary>Escapes POSIX extended-regex metacharacters so a path matches literally in <c>pkill -f</c>.</summary>
+    private static string EscapeEre(string text)
+    {
+        var sb = new System.Text.StringBuilder(text.Length + 8);
+        foreach (char c in text)
+        {
+            if ("\\.[]{}()*+?^$|".Contains(c, StringComparison.Ordinal))
+                sb.Append('\\');
+            sb.Append(c);
+        }
+        return sb.ToString();
     }
 
     /// <summary>Runs a short macOS tool and returns its exit code and stdout (-1 when it failed to run or hung).</summary>

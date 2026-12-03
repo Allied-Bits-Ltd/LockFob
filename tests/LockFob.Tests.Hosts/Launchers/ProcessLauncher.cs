@@ -138,7 +138,9 @@ internal sealed class ProcessLauncher : IHostLauncher
             }
             try
             {
-                HostReport report = HostReportReader.Parse(await File.ReadAllTextAsync(reportPath, ct).ConfigureAwait(false));
+                string json = await File.ReadAllTextAsync(reportPath, ct).ConfigureAwait(false);
+                HostReportArchive.Save(entry, json);
+                HostReport report = HostReportReader.Parse(json);
                 return new HostRun(report, exitCode, output, null);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException)

@@ -54,6 +54,10 @@ public static class UiScenarios
         var pool = new Task[TimerRounds];
         var ui = new Task[TimerRounds];
 
+        // Cancelled when the scenario fails part-way, so pool holders still parked on uiQueued or on a tick are released.
+        using var abort = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        try
+        {
         using (startUiTimer(TimerInterval, OnTick))
         {
             for (int i = 0; i < TimerRounds; i++)
@@ -90,6 +94,12 @@ public static class UiScenarios
             await WhenAllSurfacingFirstFault(pool, ui);
             env.AssertContext();
         }
+        }
+        catch
+        {
+            abort.Cancel();
+            throw;
+        }
 
         Check.Equal(TimerRounds, ticksWhileUiWaiting, "UI ticks pumped while a pool holder kept a UI waiter queued");
         Check.Equal(0, Volatile.Read(ref uiOutstanding), "UI waiters outstanding at the end");
@@ -115,10 +125,10 @@ public static class UiScenarios
             using (await wait)
             {
                 Check.Equal(1, Interlocked.Increment(ref inside), "holders inside the lock (pool holder)");
-                await WaitAsync(uiQueued.Task, cancellationToken);
+                await WaitAsync(uiQueued.Task, abort.Token);
                 var tick = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Check.True(Interlocked.CompareExchange(ref armed, tick, null) is null, "only one pool holder arms the timer");
-                await WaitAsync(tick.Task, cancellationToken);
+                await WaitAsync(tick.Task, abort.Token);
                 Check.Equal(1, Volatile.Read(ref inside), "holders inside the lock (pool holder, after the tick)");
                 Interlocked.Decrement(ref inside);
             } // released on the thread pool: hands the lock to the queued UI waiter

@@ -59,6 +59,7 @@ internal sealed class ServerContractDriver(HttpClient http, HostEntry entry)
         string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.OK)
             throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"GET /report returned {(int)response.StatusCode}: {body}"));
+        HostReportArchive.Save(entry, body);
         return HostReportReader.Parse(body);
     }
 

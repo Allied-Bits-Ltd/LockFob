@@ -211,6 +211,7 @@ internal sealed class BrowserLauncher : IHostLauncher
             string output = tail.ToString();
             try
             {
+                HostReportArchive.Save(entry, json);
                 HostReport report = HostReportReader.Parse(json);
                 return new HostRun(report, report.ExitCode, output, null);
             }
