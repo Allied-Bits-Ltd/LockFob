@@ -162,3 +162,124 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
           retention-days: 7
+
+  # Host-application tests: real applications (console, Native AOT, worker, ASP.NET Core, Blazor WebAssembly and, per
+  # platform, WinForms, WPF, classic ASP.NET, MAUI) run the shared scenarios. build/test-hosts.ps1 builds the hosts the
+  # environment expects, writes artifacts/hosts/manifest.json and runs the tests/LockFob.Tests.Hosts orchestrator.
+  # Blazor WebAssembly publishes without the wasm-tools workload (no AOT or relinking), so it is not installed.
+  hosts-windows:
+    name: Host apps (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install MAUI workload
+        run: dotnet workload install maui-windows
+
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      # ClassicAspNet is skipped (allow-listed in test-hosts.ps1) only when the runner has no IIS Express.
+      - name: Host application tests
+        run: pwsh build/test-hosts.ps1 -Environment ci-windows
+
+      - name: Upload host reports and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-results-windows
+          path: |
+            artifacts/hosts/manifest.json
+            artifacts/hosts/**/report*.json
+            artifacts/hosts-results/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  hosts-linux:
+    name: Host apps (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # Native AOT needs a native toolchain (see aot-smoke); BlazorWasm uses the runner's Chrome.
+      - name: Install and check native toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          if ! command -v clang >/dev/null 2>&1 || [ ! -e /usr/include/zlib.h ]; then
+            echo "::error::Native AOT prerequisites (clang, zlib headers) are missing after installation."
+            exit 1
+          fi
+
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      - name: Host application tests
+        run: pwsh build/test-hosts.ps1 -Environment ci-linux
+
+      - name: Upload host reports and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-results-linux
+          path: |
+            artifacts/hosts/manifest.json
+            artifacts/hosts/**/report*.json
+            artifacts/hosts-results/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  hosts-macos:
+    name: Host apps (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install MAUI workload
+        run: dotnet workload install maui-maccatalyst
+
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      # Maui/maccatalyst needs a GUI session for `open`; unverified on hosted runners (see test-hosts.ps1, ci-macos).
+      - name: Host application tests
+        run: pwsh build/test-hosts.ps1 -Environment ci-macos
+
+      - name: Upload host reports and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-results-macos
+          path: |
+            artifacts/hosts/manifest.json
+            artifacts/hosts/**/report*.json
+            artifacts/hosts-results/**
+          if-no-files-found: ignore
+          retention-days: 14

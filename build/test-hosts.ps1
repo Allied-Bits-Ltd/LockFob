@@ -62,6 +62,9 @@ $AllowedSkips = @{
     'ci-linux'      = @{
     }
     'ci-macos'      = @{
+        # Maui/maccatalyst is launched with `open`, which needs a GUI session. Whether the hosted macOS runner provides
+        # one has NOT been verified (no CI run yet): if it fails to launch there, add
+        # 'Maui/maccatalyst' = 'no GUI session on hosted runner' here, recording the evidence from the failing run.
     }
 }
 
@@ -259,7 +262,12 @@ foreach ($r in $rows) { Write-Host ("  {0,-28} {1,-8} {2}" -f "$($r.host)/$($r.v
 $testFailed = $false
 if (-not $NoTest) {
     Write-Host "==> dotnet test --project tests/LockFob.Tests.Hosts -c $Configuration"
-    & dotnet test --project (Join-Path $root 'tests/LockFob.Tests.Hosts') -c $Configuration
+    # On CI the test results and diagnostic logs go to artifacts/hosts-results for the workflow to upload.
+    $testArgs = if ($env:CI -eq 'true') {
+        $results = Join-Path $root 'artifacts/hosts-results'
+        @('--results-directory', $results, '--diagnostic', '--diagnostic-output-directory', $results)
+    } else { @() }
+    & dotnet test --project (Join-Path $root 'tests/LockFob.Tests.Hosts') -c $Configuration @testArgs
     $testFailed = $LASTEXITCODE -ne 0
 }
 
