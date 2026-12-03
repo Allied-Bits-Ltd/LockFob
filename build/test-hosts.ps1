@@ -67,9 +67,11 @@ $AllowedSkips = @{
     'ci-linux'      = @{
     }
     'ci-macos'      = @{
-        # Maui/maccatalyst is launched with `open`, which needs a GUI session. Whether the hosted macOS runner provides
-        # one has NOT been verified (no CI run yet): if it fails to launch there, add
-        # 'Maui/maccatalyst' = 'no GUI session on hosted runner' here, recording the evidence from the failing run.
+        # Evidence (PR #1, first CI runs): the newest Xcode on macos-latest is 26.6, and the Mac Catalyst workload
+        # (27.2.10000) requires Xcode 27.2, so the app cannot be built there. The skip applies only while the Maui
+        # prerequisite reports Xcode too old; once the runner image has Xcode 27.2 the host is built and run again.
+        # Whether the runner then provides the GUI session that `open` needs is still unverified.
+        'Maui/maccatalyst' = 'Xcode on the hosted runner is older than the Mac Catalyst workload requires'
     }
 }
 
@@ -113,7 +115,14 @@ $HostBuilds = [ordered]@{
                         if ($variant -ne 'maccatalyst') { return $null }
                         $workloads = (& dotnet workload list 2>$null) -join "`n"
                         if ($LASTEXITCODE -ne 0) { throw "dotnet workload list exited with code $LASTEXITCODE" }
-                        if ($workloads -match '(?m)^\s*(maui-maccatalyst|maccatalyst|maui)\s') { $null } else { 'maui-maccatalyst workload not installed' }
+                        if ($workloads -notmatch '(?m)^\s*(maui-maccatalyst|maccatalyst|maui)\s') { return 'maui-maccatalyst workload not installed' }
+                        # The workload refuses to build with an older Xcode ("This version of .NET for MacCatalyst
+                        # (27.2.10000) requires Xcode 27.2"). Raise $MacCatalystMinXcode when the workload moves on.
+                        $MacCatalystMinXcode = [version]'27.2'
+                        $xcode = (& xcodebuild -version 2>$null) -join "`n"
+                        if ($LASTEXITCODE -ne 0 -or $xcode -notmatch '(?m)^Xcode (\d+(?:\.\d+)+)') { throw "xcodebuild -version failed: $xcode" }
+                        $installed = [version]$Matches[1]
+                        if ($installed -lt $MacCatalystMinXcode) { "Xcode $installed is older than the $MacCatalystMinXcode the Mac Catalyst workload requires" } else { $null }
                     } }
     'BlazorWasm' = @{ Project = 'tests/hosts/LockFob.Host.BlazorWasm/LockFob.Host.BlazorWasm.csproj'; Kind = 'wasm'; Output = 'wwwroot' }
 }

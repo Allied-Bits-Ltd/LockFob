@@ -133,6 +133,10 @@ ILCompiler package flagged by `NU1903` on macOS), and Maui/maccatalyst failed on
 - Maui/maccatalyst on any machine. As a result, the macOS app launcher, the `UIKit.UIKitSynchronizationContext`
   context type in the catalog, the macOS kill path for a hung app (`lsappinfo`, then `pkill`) and the Mac Catalyst
   behaviour on an unhandled exception have not been run on a real machine.
-- The CI host jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`): the branch has not been pushed, so CI has not run.
-  The `ci-windows` IIS Express allow-list entry and the macOS hosted-runner GUI question are therefore unverified.
+- On CI (GitHub-hosted runners, first runs on PR #1, 2026-12-03): `hosts-windows` built every Windows variant,
+  including classic ASP.NET (the runner has IIS Express), and passed 285 rows with 18 skipped (the macOS-only rows).
+  `hosts-linux` passed once Chromium-family browsers run without their sandbox on Linux CI (the runner's Edge sandbox
+  helper is not set up). On `hosts-macos` every row except Maui/maccatalyst passed; Maui/maccatalyst cannot be built
+  there (newest Xcode on `macos-latest` is 26.6, the workload requires 27.2) and is allow-listed for `ci-macos` while
+  that holds, so whether the runner provides the GUI session `open` needs is still unverified.
 - Android and iOS hosts: deferred, not part of this version.

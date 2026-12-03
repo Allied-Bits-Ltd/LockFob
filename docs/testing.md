@@ -189,10 +189,13 @@ packages the runtime links against (zlib, OpenSSL and Brotli on Ubuntu's own .NE
 `$ExpectedHosts` in the script lists the variants each environment must build. A variant that cannot be built fails,
 unless the environment's `$AllowedSkips` lists it with a reason. A skip may depend on a prerequisite check, and then
 it applies only while that prerequisite is missing; a prerequisite probe that fails (for example `dotnet workload
-list` exiting non-zero) fails the variant as "failed (probe error)" and is never skipped. The current entry is:
+list` exiting non-zero) fails the variant as "failed (probe error)" and is never skipped. The current entries are:
 
-- `ci-windows`: `ClassicAspNet/net481`, when IIS Express is not installed on the hosted runner (not yet verified on a
-  CI run).
+- `ci-windows`: `ClassicAspNet/net481`, when IIS Express is not installed on the hosted runner. On the first CI runs
+  `windows-latest` had IIS Express, so the host was built and run.
+- `ci-macos`: `Maui/maccatalyst`, while the runner's Xcode is older than the Mac Catalyst workload requires (the
+  first CI runs found Xcode 26.6 at most on `macos-latest`, the workload needs 27.2). The skip lifts by itself once the
+  image has a new enough Xcode.
 
 Add an entry only with recorded evidence, in a comment next to it.
 
@@ -218,9 +221,11 @@ Windows), `LockFob.Tests.Hooks`, `LockFob.Coyote` and the 60-second stress run; 
 when a job fails. A separate job installs clang and the zlib headers, then publishes and runs the Native AOT smoke app on
 `ubuntu-latest`; the job fails if the toolchain is still missing. A Windows job packs the library, runs `build/verify-package.ps1`
 and uploads the package as `UNSIGNED-NOT-FOR-RELEASE-nupkg`.
-Three host-application jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`) are defined to run
-`build/test-hosts.ps1` with the `ci-*` environment and upload the manifest, test results and host reports (see
-[Host-application tests](#host-application-tests)). They have not yet run: the branch has not been pushed.
+Three host-application jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`) run `build/test-hosts.ps1` with the
+`ci-*` environment and upload the manifest, test results and host reports (see
+[Host-application tests](#host-application-tests)). On Linux CI, Chromium-family browsers run without their sandbox
+(the hosted runner's Edge sandbox helper is not set up); the macOS job selects the newest Xcode on the image. Results
+of the first runs are in [platform-results.md](platform-results.md#host-application-tests).
 
 CI has no access to the strong-name key or to any code-signing certificate and references no secrets: each job
 creates a throwaway key with `build/new-key.ps1`. Packages from CI are for checking the packaging pipeline only;
