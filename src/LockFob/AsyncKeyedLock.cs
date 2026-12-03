@@ -70,6 +70,47 @@ public sealed class AsyncKeyedLock<TKey>
     /// </remarks>
     public int Count => _map.Count;
 
+    /// <summary>
+    /// Returns a diagnostic snapshot: the key count and, per entry, its holder token, queue length, reference count
+    /// and retired flag. Each entry is described under its own lock (the snapshot is not atomic across keys). Keys
+    /// are identified by entry identity only, never by calling the key's or comparer's methods.
+    /// </summary>
+    internal StateDump Describe()
+    {
+        var sb = new System.Text.StringBuilder("AsyncKeyedLock: Count=")
+            .Append(_map.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        bool anyGrantable = false;
+        int written = 0;
+        foreach (var pair in _map)
+        {
+            var entry = pair.Value;
+            bool grantable;
+            if (written++ == StateDump.MaxItems)
+            {
+                _ = sb.AppendLine().Append("  ...");
+            }
+
+            var line = new System.Text.StringBuilder("  entry").Append(StateDump.Id(entry)).Append(": ");
+            lock (entry.State.Sync)
+            {
+                StateDump.AppendMutexLocked(line, entry.State, out grantable);
+                _ = line.Append(" refs=").Append(entry.RefCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (entry.Retired)
+                {
+                    _ = line.Append(" retired");
+                }
+            }
+
+            anyGrantable |= grantable;
+            if (written <= StateDump.MaxItems || grantable)
+            {
+                _ = sb.AppendLine().Append(line);
+            }
+        }
+
+        return new StateDump(sb.ToString(), anyGrantable);
+    }
+
     /// <summary>Gets a value indicating whether <paramref name="key"/> is currently held.</summary>
     /// <param name="key">The key.</param>
     /// <returns><see langword="true"/> if some acquisition currently holds <paramref name="key"/>.</returns>

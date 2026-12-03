@@ -91,6 +91,58 @@ public sealed partial class ReentrantAsyncLock
     }
 
     /// <summary>
+    /// Returns a diagnostic snapshot, taken under the lock: the chain of live scopes from the root (each with its
+    /// queue length and release flags). Live scopes always form a single path, because every node lends its lease
+    /// to at most one child.
+    /// </summary>
+    internal StateDump Describe()
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var sb = new System.Text.StringBuilder("ReentrantAsyncLock:");
+        bool grantable = false;
+        lock (_sync)
+        {
+            int depth = 0;
+            for (Scope? node = _root; node is not null; node = node.ActiveChild, depth++)
+            {
+                _ = sb.AppendLine().Append("  depth=").Append(depth.ToString(inv)).Append(' ')
+                    .Append(depth == 0 ? "root" : "scope" + StateDump.Id(node))
+                    .Append(" queued=").Append(node.Queue.Count.ToString(inv))
+                    .Append(node.ActiveChild is null ? " (leaf)" : " (lent)");
+                if (node.ReleaseRequested)
+                {
+                    _ = sb.Append(" release-requested");
+                }
+
+                if (node.Released)
+                {
+                    _ = sb.Append(" RELEASED-BUT-LINKED");
+                }
+
+                // Grant rule: an idle, unreleased node with waiters grants its head; an idle node whose release
+                // was requested and that has no waiters returns its lease. Either state persisting is a bug.
+                bool idle = node.ActiveChild is null && !node.Released;
+                bool stuck = (idle && !node.Queue.IsEmpty) ||
+                             (idle && node.ReleaseRequested && node.Parent is not null) ||
+                             node.Released;
+                if (stuck)
+                {
+                    _ = sb.Append(" GRANTABLE-WAITER-NOT-GRANTED");
+                    grantable = true;
+                }
+
+                if (depth > 4096)
+                {
+                    _ = sb.AppendLine().Append("  ... (chain too deep)");
+                    break;
+                }
+            }
+        }
+
+        return new StateDump(sb.ToString(), grantable);
+    }
+
+    /// <summary>
     /// Acquires the lock at the root asynchronously, waiting in FIFO order while any scope is held or earlier
     /// callers are waiting.
     /// </summary>

@@ -27,5 +27,6 @@
     <InternalsVisibleTo Include="LockFob.Tests" />
     <InternalsVisibleTo Include="LockFob.Tests.Hooks" />
     <InternalsVisibleTo Include="LockFob.Benchmarks" />
+    <InternalsVisibleTo Include="LockFob.Stress" />
   </ItemGroup>
 </Project>

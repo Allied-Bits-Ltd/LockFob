@@ -152,6 +152,19 @@ public sealed class AsyncLock
         }
     }
 
+    /// <summary>Returns a diagnostic snapshot of the lock's state, taken under the lock.</summary>
+    internal StateDump Describe()
+    {
+        var sb = new System.Text.StringBuilder("AsyncLock: ");
+        bool grantable;
+        lock (_state.Sync)
+        {
+            StateDump.AppendMutexLocked(sb, _state, out grantable);
+        }
+
+        return new StateDump(sb.ToString(), grantable);
+    }
+
 #if LOCKFOB_TEST_HOOKS
     private static int s_abortCount;
 

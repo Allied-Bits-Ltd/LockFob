@@ -197,6 +197,68 @@ public sealed partial class AsyncReaderWriterLock
         }
     }
 
+    /// <summary>
+    /// Returns a diagnostic snapshot, taken under the lock: writer token (and whether it was upgraded), plain
+    /// reader tokens, upgradeable reader token, pending upgrade, and queued request modes in arrival order.
+    /// </summary>
+    internal StateDump Describe()
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var sb = new System.Text.StringBuilder("AsyncReaderWriterLock: ");
+        bool grantable;
+        lock (_sync)
+        {
+            _ = sb.Append("writer=").Append(StateDump.FormatToken(_writeToken));
+            if (_upgradedWriteToken != 0)
+            {
+                _ = sb.Append("(upgraded)");
+            }
+
+            _ = sb.Append(" upgradeable=").Append(StateDump.FormatToken(_upgradeableToken))
+                .Append(" pendingUpgrade=").Append(_pendingUpgrade is null ? "no" : "yes")
+                .Append(" readers=").Append(_readTokens.Count.ToString(inv)).Append(" [");
+            int i = 0;
+            foreach (ulong t in _readTokens)
+            {
+                if (i++ == StateDump.MaxItems)
+                {
+                    _ = sb.Append(" ...");
+                    break;
+                }
+
+                _ = sb.Append(i == 1 ? string.Empty : " ").Append(StateDump.FormatToken(t));
+            }
+
+            _ = sb.Append("] queued=").Append(_queue.Count.ToString(inv)).Append(" [");
+            i = 0;
+            for (var node = (IRwWaiter?)_queue.Head; node is not null; node = (IRwWaiter?)node.Next)
+            {
+                if (i++ == StateDump.MaxItems)
+                {
+                    _ = sb.Append(" ...");
+                    break;
+                }
+
+                _ = sb.Append(i == 1 ? string.Empty : " ").Append(node.Mode switch
+                {
+                    RwMode.Read => "R",
+                    RwMode.Write => "W",
+                    _ => "U",
+                });
+            }
+
+            _ = sb.Append(']');
+            grantable = CanGrantUpgradeLocked() || (_queue.Head is { } head && CanEnterLocked(head.Mode));
+        }
+
+        if (grantable)
+        {
+            _ = sb.Append(" GRANTABLE-WAITER-NOT-GRANTED");
+        }
+
+        return new StateDump(sb.ToString(), grantable);
+    }
+
     /// <summary>Acquires the lock for reading, waiting in FIFO order if necessary.</summary>
     /// <param name="cancellationToken">A token that cancels the wait.</param>
     /// <returns>

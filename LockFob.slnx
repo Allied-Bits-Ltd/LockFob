@@ -7,5 +7,6 @@
     <Project Path="tests/LockFob.Tests/LockFob.Tests.csproj" />
     <Project Path="tests/LockFob.Tests.Hooks/LockFob.Tests.Hooks.csproj" />
     <Project Path="tests/LockFob.Coyote/LockFob.Coyote.csproj" />
+    <Project Path="tests/LockFob.Stress/LockFob.Stress.csproj" />
   </Folder>
 </Solution>
