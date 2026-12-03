@@ -348,10 +348,14 @@ internal sealed class BrowserLauncher : IHostLauncher
             psi.ArgumentList.Add("--user-data-dir=" + profile);
             psi.ArgumentList.Add("--no-first-run");
             psi.ArgumentList.Add("--no-default-browser-check");
-            if (OperatingSystem.IsLinux() && Environment.UserName == "root")
+            if (OperatingSystem.IsLinux()
+                && (Environment.UserName == "root"
+                    || string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase)))
             {
                 // Chromium refuses to run as root with its sandbox (containers, CI images), and containers often have
-                // a /dev/shm too small for it.
+                // a /dev/shm too small for it. Hosted CI runners also ship Edge with a SUID sandbox helper that is not
+                // set up (it aborts with "setuid_sandbox_host ... not configured correctly"). The page is our own
+                // loopback test content, so running it unsandboxed on CI is acceptable; developer machines keep it.
                 psi.ArgumentList.Add("--no-sandbox");
                 psi.ArgumentList.Add("--disable-dev-shm-usage");
             }

@@ -260,6 +260,14 @@ jobs:
         with:
           global-json-file: global.json
 
+      # The runner's default Xcode can be older than the MAUI Mac Catalyst workload requires
+      # ("requires Xcode 27.2"); select the newest Xcode installed on the image.
+      - name: Select newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest/Contents/Developer"; fi
+          xcodebuild -version
+
       - name: Install MAUI workload
         run: dotnet workload install maui-maccatalyst
 
