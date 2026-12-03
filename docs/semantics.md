@@ -46,8 +46,8 @@ Every acquisition performs its checks in this order and stops at the first that 
    for a stale or default upgrade handle. Thrown synchronously.
 3. A token that is already cancelled: the returned task is cancelled, even if the lock is free.
 4. The fast path: if the request can be granted now (free, nobody queued), it is, and the task is already complete.
-5. A zero timeout: fails (`TimeoutException`) or returns an unacquired handle immediately, without queueing and
-   without creating a timer.
+5. A zero timeout: fails (`TimeoutException`, delivered through the returned task, not thrown synchronously) or
+   returns an unacquired handle immediately, without queueing and without creating a timer.
 6. Otherwise the request is queued and, if it has a cancellable token or a finite timeout, armed. The timeout timer
    is created through the `TimeProvider` before the call returns. If the provider throws (for example from
    `CreateTimer`), the exception propagates synchronously from the call, not through the returned task, and the
@@ -64,7 +64,8 @@ sections.
 
 ### Cancellation and timeout versus grant
 
-A queued request can end in exactly three ways: granted, cancelled, or timed out. Whoever removes the request from
+A queued request can end in one of three ways: granted, cancelled, or timed out (a pending upgrade has a fourth:
+it fails with `ObjectDisposedException` if its upgradeable handle is disposed first). Whoever removes the request from
 the queue first wins, and the other outcomes then do nothing. Two consequences:
 
 - If the lock is handed to a request at the same moment its token is cancelled or its timeout elapses, either the
@@ -98,7 +99,8 @@ and each runs in the execution context captured by the code that awaited it, not
 
 ### Snapshots
 
-`IsHeld`, `Count`, `CurrentReadCount` and the other state properties are snapshots taken under the lock. They may be
+`IsHeld`, `Count`, `CurrentReadCount` and the other state properties are snapshots (taken under the lock, except
+`AsyncKeyedLock.Count`, which reads the key map's count without it). They may be
 stale the moment they are returned and are meant for diagnostics and assertions in tests, not for decisions.
 
 ### Exception contract
@@ -112,7 +114,7 @@ stale the moment they are returned and are meant for diagnostics and assertions 
 | `ObjectDisposedException` | A `ReentrantAsyncLock.Scope` that has been disposed was used to acquire; or an upgrade was pending when its upgradeable handle was disposed. |
 | `InvalidOperationException` | Misuse of an upgrade or downgrade handle (stale, default, already upgrading, or downgrading an upgraded write handle); `Scope.EnsureActive` on a scope whose lease is lent. |
 | Exceptions from a `TimeProvider` | Propagate synchronously from the call that needed the timer. |
-| Exceptions from a key comparer | Propagate from acquisition calls; swallowed on release and cancellation paths (see the keyed lock). |
+| Exceptions from a key comparer | Propagate from acquisition calls; swallowed on release, cancellation and timeout paths (see the keyed lock). |
 
 Release (`Dispose`) never throws.
 
@@ -140,15 +142,17 @@ One FIFO mutex per key, with the semantics of `AsyncLock` for each key. Differen
   passed to the constructor, or `EqualityComparer<TKey>.Default` when it is `null`. The lock never compares keys
   itself.
 - **Comparer failures.** An exception from the comparer's `Equals` or `GetHashCode` propagates from the acquisition
-  call that needed it, and leaves no entry, reference count or waiter behind. On release and cancellation paths,
-  which must not fail, a comparer exception is swallowed; an entry that could not be removed on such a path is
+  call that needed it, and leaves no entry, reference count or waiter behind. On release, cancellation and timeout
+  paths, which must not fail, a comparer exception is swallowed; an entry that could not be removed on such a path is
   already retired (it can no longer be joined) and is cleaned up by the next acquisition of that key, which either
   removes it or surfaces the comparer's exception itself.
 - **Null keys** throw `ArgumentNullException` before any other check, including timeout validation.
 - **Per-key state** exists only while the key is held or waited on, and keys are referenced only for that long.
 - **`Count`** is the number of keys currently held or waited on, a snapshot that may transiently include a key
   whose last holder or waiter is just leaving. Once every handle has been disposed and every acquisition task has
-  completed, `Count` is 0. **`IsHeld(key)`** is a snapshot for one key.
+  completed, `Count` is 0, with one exception: if the comparer threw while a release, cancellation or timeout was
+  removing a retired entry, that entry stays in the map (so `Count` stays above 0) until the next acquisition of its
+  key cleans it up. **`IsHeld(key)`** is a snapshot for one key.
 - The lock is not reentrant per key: a holder that acquires the same key again waits for itself.
 
 ## AsyncReaderWriterLock
@@ -209,7 +213,8 @@ holder has upgraded.
 ### Downgrade
 
 `WriteReleaser.DowngradeToRead()` converts a write acquisition into a read acquisition atomically. Queued readers at
-the head of the queue are granted together with it; a queued writer, and everything behind it, keeps waiting. The
+the head of the queue are granted together with it, as is a queued upgradeable read request at the head (it is
+compatible with readers); a queued writer, and everything behind it, keeps waiting. The
 old write handle (and copies) become stale: disposing them does nothing and downgrading again throws
 `InvalidOperationException`. Requests granted by the downgrade are completed before the method returns, and their
 continuations run asynchronously.
@@ -335,8 +340,8 @@ from the queue by the library.
 - The primitives are not `IDisposable`, and there is no way to "close" a lock. Complete or cancel your waits
   and dispose your handles; a handle that is never disposed keeps the lock held for as long as the lock lives.
 - A `using` statement is not atomic with respect to asynchronous exceptions such as `ThreadAbortException` on .NET
-  Framework (or an out-of-memory condition at the wrong instruction): an exception that arrives between the
-  acquisition completing and the protected `try` block being entered can leave the lock held. LockFob cannot close
-  that window; if it matters, do not use thread aborts on code that holds locks.
+  Framework (.NET Core and .NET 5+ have no thread aborts): an exception that arrives between the acquisition
+  completing and the protected `try` block being entered can leave the lock held. LockFob cannot close that window;
+  if it matters, do not abort threads that may hold locks.
 - Nothing is retained by a lock beyond the wait: queue nodes, cancellation registrations and timers are released when
   a request is granted, cancelled or times out, and keyed entries are removed with their last reference.

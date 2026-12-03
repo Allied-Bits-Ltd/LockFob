@@ -67,6 +67,11 @@ continues. Exit codes distinguish oracle violations, deadlocks and hangs.
 dotnet run -c Release --project tests/LockFob.Stress -- --scenario all --seconds 60
 ```
 
+Known blind spot: a lost wake-up of a "ghost holder" (a waiter that was dequeued and recorded as the holder, but
+whose task never completed) looks like a slow holder. The watchdog then reports an environmental stall (exit code 0)
+or, if other work keeps progressing, nothing at all. That failure class is covered by the unit and hooked
+interleaving tests, not by the stress watchdog.
+
 Covers: real multi-threaded interleavings over time, on whatever machine runs it.
 Does not cover: anything that does not occur during the run; a clean run shows that no violation was observed, not
 that none exists. Results depend on core count, OS and runtime.

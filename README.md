@@ -5,7 +5,7 @@ lock with upgrade, and a lock with hierarchical reentrancy. It is published as t
 and is licensed under Apache-2.0.
 
 The library is built around explicit, documented semantics. Every primitive states, in its XML documentation and in
-[docs/semantics.md](docs/semantics.md), who is granted the lock and when, what happens when a wait is cancelled or
+[docs/semantics.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/semantics.md), who is granted the lock and when, what happens when a wait is cancelled or
 times out at the same moment the lock is handed over, which calls throw and in what order the checks run, and which
 call patterns can never complete. Where the behaviour is a trade-off (for example, a reader that waits behind a
 queued writer), the documentation says so rather than leaving it to be discovered.
@@ -86,17 +86,17 @@ using (var outer = await reentrant.LockAsync(cancellationToken))
 ```
 
 Reentrancy here is explicit and hierarchical, and it comes with a contract you must read before using it: a nested
-acquisition borrows its parent's lease. See [docs/semantics.md](docs/semantics.md#reentrantasynclock).
+acquisition borrows its parent's lease. See [docs/semantics.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/semantics.md#reentrantasynclock).
 
 ## Documentation
 
-- [docs/semantics.md](docs/semantics.md): the behaviour contract of every primitive, including the documented
+- [docs/semantics.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/semantics.md): the behaviour contract of every primitive, including the documented
   deadlocks and misuse patterns.
-- [docs/testing.md](docs/testing.md): the test layers, what each one covers and what it does not.
-- [docs/building.md](docs/building.md): building, strong-name signing and packing.
-- [benchmarks/README.md](benchmarks/README.md): the benchmark suite and how it validates before it measures.
-- [CHANGELOG.md](CHANGELOG.md)
+- [docs/testing.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/testing.md): the test layers, what each one covers and what it does not.
+- [docs/building.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/building.md): building, strong-name signing and packing.
+- [benchmarks/README.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/benchmarks/README.md): the benchmark suite and how it validates before it measures.
+- [CHANGELOG.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/CHANGELOG.md)
 
 ## License
 
-Apache License 2.0. Copyright (c) Allied Bits Ltd. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache License 2.0. Copyright (c) Allied Bits Ltd. See [LICENSE](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/LICENSE) and [NOTICE](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/NOTICE).

@@ -66,7 +66,8 @@ public sealed class AsyncKeyedLock<TKey>
     /// <remarks>
     /// The value is a snapshot and may be stale as soon as it is returned. It may transiently include a key
     /// whose last holder or waiter is just leaving. Once every releaser has been disposed and every acquisition
-    /// task has completed, it is 0.
+    /// task has completed, it is 0, unless the key comparer threw while a release, cancellation or timeout was
+    /// removing a retired entry: that entry stays until the next acquisition of its key cleans it up.
     /// </remarks>
     public int Count => _map.Count;
 

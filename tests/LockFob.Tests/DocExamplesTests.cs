@@ -160,6 +160,21 @@ public class DocExamplesTests
     }
 
     [Fact]
+    public async Task BorrowedLease_ParentEnsureActiveThrowsWhileChildActive()
+    {
+        var lck = new ReentrantAsyncLock();
+        using var parent = await lck.LockAsync(CancellationToken.None);
+        using (var child = await parent.LockNestedAsync(CancellationToken.None))
+        {
+            Assert.False(parent.IsActive);
+            Assert.Throws<InvalidOperationException>(parent.EnsureActive);
+            Assert.True(child.IsActive);
+        }
+
+        parent.EnsureActive();
+    }
+
+    [Fact]
     public async Task Semantics_AbandonedAcquisitionExample_Compiles()
     {
         // The documented snippet itself (with a free lock the acquisition wins the race).
@@ -185,7 +200,7 @@ public class DocExamplesTests
         string? root = FindRepoRoot();
         if (root is null)
         {
-            // Sources are not available (for example, tests run from a copied binary directory).
+            Assert.Skip("Repository sources are not available from the test binary directory.");
             return;
         }
 
@@ -214,7 +229,7 @@ public class DocExamplesTests
         foreach (string line in markdown.Split('\n'))
         {
             string trimmed = line.TrimEnd('\r');
-            if (!inside && trimmed.StartsWith("```csharp", StringComparison.Ordinal))
+            if (!inside && (trimmed.StartsWith("```csharp", StringComparison.Ordinal) || trimmed.StartsWith("```cs", StringComparison.Ordinal) || trimmed.StartsWith("```c#", StringComparison.Ordinal)))
             {
                 inside = true;
                 current.Clear();

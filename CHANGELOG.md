@@ -4,11 +4,13 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
-## [1.0.0] - Unreleased
+## [Unreleased]
+
+### 1.0.0 (not yet released)
 
 First release of `AlliedBits.LockFob`, targeting `net10.0` and `netstandard2.0`.
 
-### Added
+#### Added
 
 - `AsyncLock`: non-reentrant FIFO asynchronous mutex.
 - `AsyncKeyedLock<TKey>`: one FIFO mutex per key, with a configurable key comparer; per-key state exists only while
