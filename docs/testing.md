@@ -103,6 +103,19 @@ differs from the tested code.
 A small console app that exercises every primitive; it is published with Native AOT and must produce no trim or AOT
 warnings and exit with code 0. See [building.md](building.md).
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes and pull requests to `main`. A test job on `windows-latest`, `ubuntu-latest`,
+`ubuntu-24.04-arm` and `macos-latest` builds `LockFob.slnx` in Release and runs `LockFob.Tests` (plus `net481` on
+Windows), `LockFob.Tests.Hooks`, `LockFob.Coyote` and the 60-second stress run; test results and logs are uploaded
+when a job fails. A separate job publishes and runs the Native AOT smoke app on `ubuntu-latest` (skipped with a
+warning if clang or the zlib headers are missing). A Windows job packs the library, runs `build/verify-package.ps1`
+and uploads the package as `UNSIGNED-NOT-FOR-RELEASE-nupkg`.
+
+CI has no access to the strong-name key or to any code-signing certificate and references no secrets: each job
+creates a throwaway key with `build/new-key.ps1`. Packages from CI are for checking the packaging pipeline only;
+release packages are built and signed by the owner (see [building.md](building.md)). CI never publishes.
+
 ## What the layers do not establish
 
 Together these layers raise confidence; they do not verify the library formally, and they were run on the platforms
@@ -153,7 +166,7 @@ assemblies):
 - The `TestingEngine` prints an "Unhandled exception" trace from a controlled thread for the deliberate-bug test;
   the test still passes.
 
-**Recommendation: adopt in CI (net10.0 job only; wiring it into CI is a follow-up, Task 21), alongside the existing property tests and hook-based
+**Recommendation: run it in CI on every platform (it is net10.0 only), alongside the existing property tests and hook-based
 interleavings.** It runs in about 2 seconds, found an injected mutual-exclusion bug immediately, and adds
 scheduling-order coverage the other suites do not have. Treat it as a bug-finder, not a verification tool.
 

@@ -1,0 +1,167 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only token; no secrets are referenced anywhere in this workflow.
+permissions:
+  contents: read
+
+# A newer run for the same ref supersedes an older one.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  # The Coyote CLI (run by the tests/LockFob.Coyote build) reads this.
+  COYOTE_CLI_TELEMETRY_OPTOUT: "1"
+  CI: "true"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # SDK from global.json (10.0.x). The .NET 8 install provides the runtime the Coyote CLI tool needs.
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 8.0.x
+
+      # Strong naming needs a key that is not in the repository. CI uses a throwaway key: fine for test builds,
+      # never for release (release packages are signed by the owner, outside CI).
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      - name: Build
+        run: dotnet build LockFob.slnx -c Release
+
+      # On Windows LockFob.Tests runs net10.0 and net481; elsewhere net10.0 only.
+      - name: Test - LockFob.Tests
+        run: >
+          dotnet test --project tests/LockFob.Tests -c Release --no-build
+          --results-directory "$RUNNER_TEMP/test-results/tests" --diagnostic
+          --diagnostic-output-directory "$RUNNER_TEMP/test-results/tests"
+
+      - name: Test - LockFob.Tests.Hooks
+        run: >
+          dotnet test --project tests/LockFob.Tests.Hooks -c Release --no-build
+          --results-directory "$RUNNER_TEMP/test-results/hooks" --diagnostic
+          --diagnostic-output-directory "$RUNNER_TEMP/test-results/hooks"
+
+      - name: Test - LockFob.Coyote
+        run: >
+          dotnet test --project tests/LockFob.Coyote -c Release --no-build
+          --results-directory "$RUNNER_TEMP/test-results/coyote" --diagnostic
+          --diagnostic-output-directory "$RUNNER_TEMP/test-results/coyote"
+
+      # Exit codes: 0 clean, 2 confirmed grantable-but-ungranted waiter, 3 hung drain.
+      - name: Stress (60 s)
+        run: |
+          mkdir -p "$RUNNER_TEMP/test-results"
+          dotnet run -c Release --no-build --project tests/LockFob.Stress -- --scenario all --seconds 60 \
+            2>&1 | tee "$RUNNER_TEMP/test-results/stress.log"
+
+      - name: Upload test results and logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.os }}
+          path: ${{ runner.temp }}/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Native AOT smoke test on one platform only: it needs a native toolchain (clang and zlib headers), which
+  # ubuntu-latest provides. The prerequisite check turns a missing toolchain into a skip, not a failure.
+  aot-smoke:
+    name: Native AOT smoke (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Check native toolchain
+        id: toolchain
+        run: |
+          if command -v clang >/dev/null 2>&1 && [ -e /usr/include/zlib.h ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Native AOT prerequisites (clang, zlib headers) not found; skipping AOT smoke test."
+          fi
+
+      - name: Create throwaway strong-name key
+        if: steps.toolchain.outputs.available == 'true'
+        run: pwsh build/new-key.ps1
+
+      # Must produce no trim or AOT warnings (warnings are errors in this repository).
+      - name: Publish and run
+        if: steps.toolchain.outputs.available == 'true'
+        run: |
+          dotnet publish tests/LockFob.AotSmoke -c Release -r linux-x64 -o "$RUNNER_TEMP/aot"
+          "$RUNNER_TEMP/aot/LockFob.AotSmoke"
+
+  # Packs an UNSIGNED, throwaway-keyed package to check the packaging pipeline. NOT FOR RELEASE: the assemblies are
+  # strong-named with a key generated in this job and nothing is Authenticode- or NuGet-signed. CI never publishes.
+  pack:
+    name: Pack check (windows-latest, not for release)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      - name: Pack
+        run: dotnet pack src/LockFob -c Release -o artifacts
+
+      # No -ExpectedPublicKeyToken: the key is generated per run.
+      - name: Verify package
+        run: pwsh build/verify-package.ps1 -Artifacts artifacts
+
+      - name: Upload package (unsigned, not for release)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UNSIGNED-NOT-FOR-RELEASE-nupkg
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 7

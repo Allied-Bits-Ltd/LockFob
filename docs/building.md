@@ -63,3 +63,8 @@ assemblies are what ends up in the package.
 `dotnet publish tests/LockFob.AotSmoke -c Release -r win-x64` must produce no trim/AOT warnings; running the
 resulting executable must exit with code 0. On Windows the native linker needs the Visual Studio C++ build tools,
 and `vswhere.exe` (in `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer`) must be on `PATH`.
+
+## Continuous integration
+
+The GitHub Actions workflow (`.github/workflows/ci.yml`, described in [testing.md](testing.md#continuous-integration)) generates a
+throwaway strong-name key in every job and never signs or publishes. Its package artifact is unsigned and not for release.
