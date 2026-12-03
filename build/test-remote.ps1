@@ -9,8 +9,8 @@
   LockFob.Coyote, then LockFob.Stress --scenario all. Full logs are copied back to artifacts/platform-runs/<host>/
   and the remote work directory is deleted at the end.
   PowerShell on the host is probed, not assumed on PATH: the first of `pwsh` on PATH, ~/.dotnet/tools/pwsh,
-  /usr/local/bin/pwsh, /opt/homebrew/bin/pwsh, /usr/local/microsoft/powershell/7/pwsh, then the preview builds
-  (`pwsh-preview` on PATH, /usr/local/bin/pwsh-preview, /usr/local/microsoft/powershell/7-preview/pwsh) that reports
+  /usr/local/bin/pwsh, /opt/homebrew/bin/pwsh, /opt/microsoft/powershell/7/pwsh, /usr/local/microsoft/powershell/7/pwsh,
+  then the preview builds (`pwsh-preview` on PATH, /usr/local/bin/pwsh-preview, /usr/local/microsoft/powershell/7-preview/pwsh) that reports
   major version 7 or later is used, and logged.
   Strong-name key: the local development key (build/LockFob.snk) is NOT copied to the host. If PowerShell is found on
   the host, `pwsh build/new-key.ps1` generates a key there. Otherwise a throwaway key is generated locally by
@@ -113,7 +113,8 @@ try {
     # Strong-name key source: remote pwsh (nothing shipped) > throwaway key generated locally > -CopyLocalKey.
     # Probe for PowerShell 7+: the non-interactive ssh PATH often lacks /usr/local/bin and similar directories.
     $probe = @'
-for c in pwsh "$HOME/.dotnet/tools/pwsh" /usr/local/bin/pwsh /opt/homebrew/bin/pwsh /usr/local/microsoft/powershell/7/pwsh \
+for c in pwsh "$HOME/.dotnet/tools/pwsh" /usr/local/bin/pwsh /opt/homebrew/bin/pwsh /opt/microsoft/powershell/7/pwsh \
+         /usr/local/microsoft/powershell/7/pwsh \
          pwsh-preview /usr/local/bin/pwsh-preview /usr/local/microsoft/powershell/7-preview/pwsh; do
   p=$(command -v "$c" 2>/dev/null) || continue
   m=$("$p" -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.Major' 2>/dev/null | tr -d '\r')
