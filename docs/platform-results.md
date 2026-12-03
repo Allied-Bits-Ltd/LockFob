@@ -110,6 +110,12 @@ not a library failure.
 "n/a": the variant is not expected on that OS, so its rows are skipped ("runs only on Windows/macOS"). All the
 failed orchestrator rows come from the "fail (env)" builds: one row per catalog scenario plus the environment row.
 
+The counts above are for the catalog at `2ec2f8f` (11 common scenarios). Three cross-thread release scenarios were
+added afterwards (`ReaderWriter.`, `Keyed.` and `Reentrant.CrossThreadRelease`; 14 common scenarios), together with
+the source-stamp, skip and environment checks. With them, `build/test-hosts.ps1` on Windows x64 (local, in place,
+2026-12-03) passed every expected host: orchestrator total 303, 285 passed, 18 skipped (`Maui/maccatalyst`, macOS
+only), 0 failed. The remote hosts have not run the host-application tests with these scenarios yet.
+
 1. Linux x64 host (Ubuntu 26.04, Ubuntu's .NET build): the Native AOT link fails because the Brotli development
    libraries are not installed: `cannot find -lbrotlienc` / `-lbrotlidec` / `-lbrotlicommon`.
 2. Linux arm64 host (Ubuntu's .NET build): the Native AOT link fails because the OpenSSL development libraries are

@@ -127,19 +127,32 @@ not inline on the releaser's thread.
 | Maui | `windows`, `maccatalyst` | Windows, macOS | UI-context scenarios |
 
 Every host runs the common scenarios of `tests/LockFob.HostScenarios`, which uses only the public API: contention,
-cancellation and timeout, `TryLock` while held, cross-thread release for each primitive, reader/writer upgrade and
-downgrade, and reentrant nesting. Each host writes a JSON report with the runtime, architecture, the library target
-framework it loaded, the synchronization context type, and the result of each scenario. The xUnit orchestrator
-`tests/LockFob.Tests.Hosts` starts each host and reads its report. It produces one test row per host and scenario,
-and it fails a row when:
+cancellation and timeout, `TryLock` while held, reader/writer upgrade and downgrade, reentrant nesting, and
+cross-thread release for each of the four primitives. The cross-thread release scenarios queue waiters on the host's
+context and release them from a thread-pool thread: an `AsyncLock` waiter; a batch of readers released by a writer,
+an upgrade and a writer released by a reader (`AsyncReaderWriterLock`); a keyed waiter; and a nested wait and a
+stranger released by disposing a child and a top-level scope (`ReentrantAsyncLock`). Each waiter must resume on the
+host's context and never inside the releasing `Dispose()`. Each host writes a JSON report with the runtime,
+architecture, the library target framework it loaded, whether dynamic code is supported, the synchronization context
+type, and the result of each scenario. The xUnit orchestrator `tests/LockFob.Tests.Hosts` starts each host and reads
+its report. It produces one test row per host and scenario, and it fails a row when:
 
-- a scenario fails;
+- a scenario fails, or reports itself skipped while its catalog entry does not allow that skip (no entry allows one
+  today);
 - the catalog (`HostCatalog.cs`) expects a scenario that is missing from the report;
-- the context type, the library target or the browser flags differ from the catalog;
+- the context type, the library target, the runtime (.NET Framework for the `net481` variants), the dynamic-code flag
+  (false for Native AOT) or the browser flags differ from the catalog. Such a host-level problem fails the host row
+  and every scenario row of that host;
+- the host binaries are stale: each manifest row carries a fingerprint of the host sources, and a row whose
+  fingerprint no longer matches fails with "host builds are stale; re-run build/test-hosts.ps1";
 - the host crashes, in which case the failure carries the exit code and the output tail;
-- the host hangs. The process tree is killed after 5 minutes, and each scenario has a 30-second watchdog.
+- the host hangs. Watchdogs bound every run: each scenario has 30 seconds inside the host; a host process or macOS
+  app is killed after 5 minutes, a browser after 3 minutes; the server drivers give a request burst 30 seconds, the
+  starved-pool scenario 3 minutes, a status poll 60 seconds and server start-up 60 seconds. A macOS app that writes a
+  complete report but does not exit also fails.
 
-Assertions are never timing-based.
+Assertions are never timing-based: the timeouts are watchdogs only. The host rows run alone, never concurrently with
+the orchestrator's self-tests.
 
 ### Running
 
@@ -154,7 +167,9 @@ pwsh build/test-remote.ps1 -Host <ssh-host> -Hosts -Label linux-x64
 `artifacts/hosts/manifest.json`, recording each variant as built, failed with a reason, or skipped with an allow-listed
 reason. It then runs `dotnet test --project tests/LockFob.Tests.Hosts`, and it exits non-zero if a build or a test
 failed. Without a manifest, as in a plain `dotnet test` of the solution, every host row is an explicit skip:
-"host apps not built; run build/test-hosts.ps1".
+"host apps not built; run build/test-hosts.ps1". The orchestrator's self-tests still run then: a plain
+`dotnet test` of `LockFob.Tests.Hosts` builds the Console host into a temporary folder (unless an up-to-date build is
+in `artifacts/hosts/`) and may start a headless browser.
 
 `build/test-remote.ps1 -Hosts` ships `git archive HEAD` to an ssh host and runs `build/test-hosts.ps1 -KeepResults`
 there. It fetches the manifest, the test results and the host reports back to `artifacts/remote/<label>/`, then
@@ -173,11 +188,11 @@ packages the runtime links against (zlib, OpenSSL and Brotli on Ubuntu's own .NE
 `-Environment` defaults from the OS: `local-windows`, `local-linux` or `local-macos`, and `ci-*` when `CI=true`.
 `$ExpectedHosts` in the script lists the variants each environment must build. A variant that cannot be built fails,
 unless the environment's `$AllowedSkips` lists it with a reason. A skip may depend on a prerequisite check, and then
-it applies only while that prerequisite is missing. The current entries are:
+it applies only while that prerequisite is missing; a prerequisite probe that fails (for example `dotnet workload
+list` exiting non-zero) fails the variant as "failed (probe error)" and is never skipped. The current entry is:
 
-- `ci-windows`: `ClassicAspNet/net481`, when IIS Express is not installed on the hosted runner.
-- `local-macos`: `Maui/maccatalyst`, while the `maui-maccatalyst` workload is not installed. It was added because
-  installing the workload on the macOS test machine needs admin rights.
+- `ci-windows`: `ClassicAspNet/net481`, when IIS Express is not installed on the hosted runner (not yet verified on a
+  CI run).
 
 Add an entry only with recorded evidence, in a comment next to it.
 
@@ -203,9 +218,9 @@ Windows), `LockFob.Tests.Hooks`, `LockFob.Coyote` and the 60-second stress run; 
 when a job fails. A separate job installs clang and the zlib headers, then publishes and runs the Native AOT smoke app on
 `ubuntu-latest`; the job fails if the toolchain is still missing. A Windows job packs the library, runs `build/verify-package.ps1`
 and uploads the package as `UNSIGNED-NOT-FOR-RELEASE-nupkg`.
-Three host-application jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`) run `build/test-hosts.ps1` with the
-`ci-*` environment and upload the manifest, test results and host reports (see
-[Host-application tests](#host-application-tests)).
+Three host-application jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`) are defined to run
+`build/test-hosts.ps1` with the `ci-*` environment and upload the manifest, test results and host reports (see
+[Host-application tests](#host-application-tests)). They have not yet run: the branch has not been pushed.
 
 CI has no access to the strong-name key or to any code-signing certificate and references no secrets: each job
 creates a throwaway key with `build/new-key.ps1`. Packages from CI are for checking the packaging pipeline only;
