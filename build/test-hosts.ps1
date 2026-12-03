@@ -149,7 +149,9 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
     $exe = if ($IsWindows) { '.exe' } else { '' }
     $outputName = if ($spec.Contains('Outputs') -and $spec.Outputs.Contains($variant)) { $spec.Outputs[$variant] } else { $spec.Output }
     $output = Join-Path $outDir ($outputName -replace '\{exe\}', $exe)
-    $extraArgs = if ($spec.Contains('PublishArgs') -and $spec.PublishArgs.Contains($variant)) { @($spec.PublishArgs[$variant]) } else { @() }
+    # Wrapped in @(): an if-expression unrolls a one-element array to a string, and splatting a string passes each of
+    # its characters as a separate argument.
+    $extraArgs = @(if ($spec.Contains('PublishArgs') -and $spec.PublishArgs.Contains($variant)) { $spec.PublishArgs[$variant] })
     $savedPath = $env:PATH
     try {
         if ($spec.Kind -eq 'aot') {
