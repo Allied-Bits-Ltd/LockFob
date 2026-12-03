@@ -1,3 +1,4 @@
+#Requires -Version 7
 <#
 .SYNOPSIS
   Code-signs LockFob release artifacts. Does nothing (and succeeds) when no certificate is configured.
@@ -13,9 +14,11 @@
 
   Stages:
     Assemblies  Authenticode-signs every LockFob.dll under -BinDir.
-    Packages    'dotnet nuget sign' on every .nupkg/.snupkg in -Artifacts, then verifies the NuGet signatures and that
-                each lib/*/LockFob.dll inside the .nupkg carries a valid Authenticode signature.
-    All         Assemblies -> 'dotnet pack --no-build' (packs the signed bin copies) -> Packages.
+    Packages    'dotnet nuget sign' on every .nupkg in -Artifacts, then verifies the NuGet signatures and that
+                each lib/*/LockFob.dll inside the .nupkg carries a valid Authenticode signature. Symbols packages
+                (.snupkg) are left unsigned.
+    All         Assemblies -> removes existing .nupkg/.snupkg files from -Artifacts -> 'dotnet pack --no-build'
+                (packs the signed bin copies) -> Packages.
 
 .PARAMETER SelfTest  Checks the composed command-line arguments without a certificate or executing anything.
 #>
@@ -33,6 +36,10 @@ function Get-NuGetSignArguments([string]$PackagePath, [string]$Sha256Fingerprint
     return @('nuget', 'sign', $PackagePath, '--certificate-fingerprint', $Sha256Fingerprint,
         '--certificate-store-name', 'My', '--timestamper', $Timestamp, '--overwrite')
 }
+function Get-SignablePackages([string]$Dir) {
+    # Only .nupkg is signed; symbols packages (.snupkg) are left unsigned.
+    return @(Get-ChildItem -Path $Dir -Recurse -File | Where-Object { $_.Extension -eq '.nupkg' })
+}
 function Get-PackArguments([string]$ProjectPath, [string]$OutputDir) {
     return @('pack', $ProjectPath, '-c', 'Release', '--no-build', '-o', $OutputDir)
 }
@@ -43,6 +50,13 @@ if ($SelfTest) {
     $p = Get-PackArguments 'x.csproj' 'out'
     if (($p -join ' ') -ne 'pack x.csproj -c Release --no-build -o out') { throw "pack args wrong: $($p -join ' ')" }
     if (($a -join ' ') -match 'password|pfx') { throw 'secrets in args' }
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('lockfob-signtest-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory $tmp | Out-Null
+    try {
+        foreach ($n in 'a.nupkg', 'a.snupkg', 'b.txt') { Set-Content -Path (Join-Path $tmp $n) -Value 'x' }
+        $sel = @(Get-SignablePackages $tmp)
+        if ($sel.Count -ne 1 -or $sel[0].Name -ne 'a.nupkg') { throw "package selection wrong: $($sel.Name -join ',') (expected only a.nupkg)" }
+    } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
     Write-Host 'sign.ps1 self-test passed.'
     exit 0
 }
@@ -102,13 +116,13 @@ function Sign-Assemblies($cert) {
 
 function Sign-Packages($cert) {
     $sha256 = $cert.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256)
-    $packages = @(Get-ChildItem -Path $Artifacts -Recurse -File | Where-Object { $_.Extension -in '.nupkg', '.snupkg' })
-    if ($packages.Count -eq 0) { throw "No .nupkg/.snupkg found in '$Artifacts'." }
+    $packages = @(Get-SignablePackages $Artifacts)
+    if ($packages.Count -eq 0) { throw "No .nupkg found in '$Artifacts'." }
     foreach ($p in $packages) {
         Invoke-Dotnet (Get-NuGetSignArguments $p.FullName $sha256 $timestamp)
         Invoke-Dotnet @('nuget', 'verify', '--signatures', $p.FullName)
         Write-Host "Package-signed and verified $($p.Name)"
-        if ($p.Extension -eq '.nupkg') { Assert-PackagedAssembliesSigned $p }
+        Assert-PackagedAssembliesSigned $p
     }
 }
 
@@ -117,6 +131,10 @@ if ($Stage -eq 'Assemblies') { Sign-Assemblies $cert }
 elseif ($Stage -eq 'Packages') { Sign-Packages $cert }
 else {
     Sign-Assemblies $cert
+    # Remove stale packages first so Sign-Packages only sees packages built from the current sources.
+    if (Test-Path $Artifacts) {
+        Get-ChildItem -Path $Artifacts -Recurse -File | Where-Object { $_.Extension -in '.nupkg', '.snupkg' } | Remove-Item -Force
+    }
     Invoke-Dotnet (Get-PackArguments $Project $Artifacts)
     Sign-Packages $cert
 }

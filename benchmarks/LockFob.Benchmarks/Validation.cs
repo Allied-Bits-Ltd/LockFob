@@ -47,9 +47,12 @@ internal static class Validation
             {
                 var o = new Oracle();
                 var (cancelled, acquired, whileHeld) = await Workloads.MutexCancelHeavy(lib.Create(), o);
-                // A cancelled waiter that is still granted is a cancel/grant race. For third-party libraries that is a
-                // NOTE (variable work per run); for LockFob it is a violation (cancellation must win deterministically).
-                string prefix = lib.ThirdParty ? "NOTE: cancel/grant race - cancelled waiter may still be granted; work varies per run: " : string.Empty;
+                // A cancelled waiter that is still granted (more acquired than expected) is a cancel/grant race. For
+                // third-party libraries that is a NOTE (variable work per run); for LockFob it is a violation
+                // (cancellation must win deterministically). Any other count mismatch is a violation for everyone.
+                string prefix = lib.ThirdParty && acquired > Workloads.CancelWaiters / 4
+                    ? "NOTE: cancel/grant race - cancelled waiter may still be granted; work varies per run: "
+                    : string.Empty;
                 return OracleFailure(o)
                     ?? (whileHeld > 0 ? $"{whileHeld} waiter(s) acquired while the holder still held the lock" : null)
                     ?? (cancelled != Workloads.CancelWaiters * 3 / 4 || acquired != Workloads.CancelWaiters / 4

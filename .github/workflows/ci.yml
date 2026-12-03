@@ -11,10 +11,10 @@ on:
 permissions:
   contents: read
 
-# A newer run for the same ref supersedes an older one.
+# A newer pull-request run for the same ref supersedes an older one; runs on main are never cancelled.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DOTNET_NOLOGO: "1"
@@ -77,7 +77,7 @@ jobs:
           --results-directory "$RUNNER_TEMP/test-results/coyote" --diagnostic
           --diagnostic-output-directory "$RUNNER_TEMP/test-results/coyote"
 
-      # Exit codes: 0 clean, 2 confirmed grantable-but-ungranted waiter, 3 hung drain.
+      # Exit codes: 0 clean, 1 oracle violation, 2 confirmed grantable-but-ungranted waiter, 3 hung drain.
       - name: Stress (60 s)
         run: |
           mkdir -p "$RUNNER_TEMP/test-results"
@@ -94,7 +94,7 @@ jobs:
           retention-days: 14
 
   # Native AOT smoke test on one platform only: it needs a native toolchain (clang and zlib headers), which
-  # ubuntu-latest provides. The prerequisite check turns a missing toolchain into a skip, not a failure.
+  # ubuntu-latest normally provides; the job installs it and fails (does not skip) if it is still missing.
   aot-smoke:
     name: Native AOT smoke (ubuntu-latest)
     runs-on: ubuntu-latest
@@ -110,23 +110,20 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Check native toolchain
-        id: toolchain
+      - name: Install and check native toolchain
         run: |
-          if command -v clang >/dev/null 2>&1 && [ -e /usr/include/zlib.h ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Native AOT prerequisites (clang, zlib headers) not found; skipping AOT smoke test."
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          if ! command -v clang >/dev/null 2>&1 || [ ! -e /usr/include/zlib.h ]; then
+            echo "::error::Native AOT prerequisites (clang, zlib headers) are missing after installation."
+            exit 1
           fi
 
       - name: Create throwaway strong-name key
-        if: steps.toolchain.outputs.available == 'true'
         run: pwsh build/new-key.ps1
 
       # Must produce no trim or AOT warnings (warnings are errors in this repository).
       - name: Publish and run
-        if: steps.toolchain.outputs.available == 'true'
         run: |
           dotnet publish tests/LockFob.AotSmoke -c Release -r linux-x64 -o "$RUNNER_TEMP/aot"
           "$RUNNER_TEMP/aot/LockFob.AotSmoke"

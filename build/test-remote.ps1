@@ -4,22 +4,26 @@
 .SYNOPSIS
   Runs the LockFob verification suite on an ssh host (or locally) and prints a summary.
 .DESCRIPTION
-  Ships `git archive HEAD` (so research/, bin/, obj/, .git/ and other untracked or ignored content are excluded) plus
-  the git-ignored strong-name key files build/LockFob.snk and build/LockFob.publickey.props (local development keys,
-  never printed) to ~/lockfob-ci/<timestamp> on the host, then runs: dotnet test -c Release for LockFob.Tests,
-  LockFob.Tests.Hooks and LockFob.Coyote, then LockFob.Stress --scenario all. Full logs are copied back to
-  artifacts/platform-runs/<host>/ and the remote work directory (keys included) is deleted at the end.
+  Ships `git archive HEAD` (so research/, bin/, obj/, .git/ and other untracked or ignored content are excluded) to
+  ~/lockfob-ci/<timestamp> on the host, then runs: dotnet test -c Release for LockFob.Tests, LockFob.Tests.Hooks and
+  LockFob.Coyote, then LockFob.Stress --scenario all. Full logs are copied back to artifacts/platform-runs/<host>/
+  and the remote work directory is deleted at the end.
+  Strong-name key: the local development key (build/LockFob.snk) is NOT copied to the host. If pwsh is installed on
+  the host, `pwsh build/new-key.ps1` generates a key there. Otherwise a throwaway key is generated locally by
+  build/new-key.ps1 into a temporary directory and shipped (it is deleted locally and remotely at the end; it is
+  not the local development key). -CopyLocalKey explicitly opts in to shipping the local development key instead.
   Exits 1 if any step fails or reports no result, or if the remote cleanup fails; otherwise 0.
   -Target local runs the same steps on this machine, in place (working tree, not git archive).
   -SelfTest runs a passing and a deliberately failing step locally; it must exit 1.
   Coyote needs a .NET 8 runtime; if the host has none it is recorded as "not run (no .NET 8 runtime)".
 .EXAMPLE
-  pwsh build/test-remote.ps1 -Host user@linux-x64-host -StressSeconds 300
+  pwsh build/test-remote.ps1 -Host user@host -StressSeconds 300
 #>
 [CmdletBinding()]
 param(
     [Alias('Host')][ValidatePattern('^[A-Za-z0-9_.@:\[\]][A-Za-z0-9_.@:\[\]-]*$')][string]$Target,
     [int]$StressSeconds = 300,
+    [switch]$CopyLocalKey,
     [switch]$SelfTest
 )
 $ErrorActionPreference = 'Stop'
@@ -41,7 +45,9 @@ if ($SelfTest) {
         @{ Name = 'selftest-fail'; Cmd = 'pwsh -NoProfile -Command "exit 3"' }
     )
 }
-$logDir = Join-Path $root "artifacts/platform-runs/$($Target -replace '[^A-Za-z0-9_.-]', '_')"
+# -SelfTest logs go to their own folder so they never overwrite the logs of a real local run.
+$logName = if ($SelfTest) { 'selftest' } else { $Target -replace '[^A-Za-z0-9_.-]', '_' }
+$logDir = Join-Path $root "artifacts/platform-runs/$logName"
 New-Item -ItemType Directory -Force $logDir | Out-Null
 
 $results = [ordered]@{}   # step -> 'exit=N' | 'not run (...)' | 'no result ...'
@@ -78,7 +84,9 @@ if ($Target -eq 'local') {
 }
 
 $keys = @('build/LockFob.snk', 'build/LockFob.publickey.props')
-foreach ($k in $keys) { if (-not (Test-Path (Join-Path $root $k))) { throw "Missing $k - run build/new-key.ps1 first." } }
+if ($CopyLocalKey) {
+    foreach ($k in $keys) { if (-not (Test-Path (Join-Path $root $k))) { throw "Missing $k - run build/new-key.ps1 first." } }
+}
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "lockfob-$stamp-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
 New-Item -ItemType Directory $tmp | Out-Null
@@ -86,14 +94,32 @@ $rdir = $null
 try {
     git -C $root archive --format=tar -o (Join-Path $tmp 'src.tar') HEAD
     if ($LASTEXITCODE) { throw 'git archive failed' }
+    # Strong-name key source: remote pwsh (nothing shipped) > throwaway key generated locally > -CopyLocalKey.
+    $keyMode = 'remote'
+    if ($CopyLocalKey) { $keyMode = 'copy-local' }
+    else {
+        ssh @sshOpts $Target 'command -v pwsh >/dev/null 2>&1'
+        if ($LASTEXITCODE -ne 0) { $keyMode = 'throwaway' }
+    }
+    Write-Host "== strong-name key mode: $keyMode"
     # Relative names below: GNU tar and scp read "D:\..." as host:path.
     Push-Location $tmp
-    tar -C $root -cf keys.tar @keys
-    if ($LASTEXITCODE) { throw 'tar of key files failed' }
-    $rdir = "lockfob-ci/$stamp-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
-    ssh @sshOpts $Target "umask 077; mkdir -p ~/$rdir"
+    $uploads = @('src.tar')
+    if ($keyMode -eq 'copy-local') {
+        tar -C $root -cf keys.tar @keys
+        if ($LASTEXITCODE) { throw 'tar of key files failed' }
+        $uploads += 'keys.tar'
+    } elseif ($keyMode -eq 'throwaway') {
+        & (Join-Path $PSScriptRoot 'new-key.ps1') -OutDir (Join-Path $tmp 'keystage/build') | Out-Null
+        tar -C keystage -cf keys.tar @keys
+        if ($LASTEXITCODE) { throw 'tar of throwaway key files failed' }
+        $uploads += 'keys.tar'
+    }
+    $newRdir = "lockfob-ci/$stamp-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
+    ssh @sshOpts $Target "umask 077; mkdir -p ~/$newRdir"
     if ($LASTEXITCODE) { throw "ssh to $Target failed" }
-    scp @sshOpts -q src.tar keys.tar "${Target}:$rdir/"
+    $rdir = $newRdir   # set only once the remote directory exists, so cleanup runs only for a directory we created
+    scp @sshOpts -q @uploads "${Target}:$rdir/"
     if ($LASTEXITCODE) { throw 'scp failed' }
     Pop-Location
 
@@ -102,7 +128,8 @@ set -u
 umask 077
 cd "$HOME/__RDIR__"
 chmod 700 .
-tar -xf src.tar && tar -xf keys.tar && rm -f src.tar keys.tar
+tar -xf src.tar && rm -f src.tar
+if [ -f keys.tar ]; then tar -xf keys.tar && rm -f keys.tar; else pwsh -NoProfile -File build/new-key.ps1 || exit 1; fi
 chmod 600 build/LockFob.snk
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 COYOTE_CLI_TELEMETRY_OPTOUT=1
 echo "== env: $(uname -srm)"; (grep PRETTY_NAME /etc/os-release 2>/dev/null || sw_vers 2>/dev/null) || true
@@ -153,13 +180,13 @@ exit $fail
 } finally {
     Set-Location $root
     if ($rdir) {
-        # Always remove the remote work directory, key files included; one retry.
+        # Always remove the remote work directory, key file included; one retry.
         for ($i = 0; $i -lt 2; $i++) {
             ssh @sshOpts $Target "rm -rf ~/$rdir"
             if ($LASTEXITCODE -eq 0) { $cleanupFailed = $false; break }
             $cleanupFailed = $true
         }
-        if ($cleanupFailed) { Write-Warning "Remote cleanup failed: ${Target}:~/$rdir still exists and contains local development key files; delete it manually." }
+        if ($cleanupFailed) { Write-Warning "Remote cleanup failed: ${Target}:~/$rdir still exists and contains a strong-name key file; delete it manually." }
     }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

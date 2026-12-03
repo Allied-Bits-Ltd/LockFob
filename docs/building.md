@@ -16,7 +16,9 @@ Until it has run, the build fails with a message naming the script. Re-keying: `
 
 A different key can be supplied at build time: pass `-p:LockFobKeyFile=<path>` and define `LockFobPublicKey`
 (hex, strong-name public key format) via a props file or `-p:LockFobPublicKey=...`. Any machine that builds the
-solution (for example the ssh test hosts) needs the same two files; copy them along with the sources.
+solution (for example the ssh test hosts) needs a key pair; any key works for tests, so run `pwsh build/new-key.ps1`
+there. `build/test-remote.ps1` does this itself (remote `pwsh` if installed, otherwise a throwaway key generated
+locally) and copies your local development key only when given `-CopyLocalKey`.
 Note that assemblies built with different keys are not interchangeable, so the key used for a release must be the
 one the owner designates.
 
@@ -40,8 +42,8 @@ both `LockFob.dll` files are strong-named, and that neither contains `TestHooks.
 
 ## Code signing
 
-`build/sign.ps1` Authenticode-signs `LockFob.dll` (every TFM) and runs `dotnet nuget sign` on the `.nupkg` and
-`.snupkg`, then runs `dotnet nuget verify --signatures` and checks that the assemblies inside the `.nupkg` carry a
+`build/sign.ps1` (PowerShell 7 or later, `pwsh`) Authenticode-signs `LockFob.dll` (every TFM) and runs
+`dotnet nuget sign` on the `.nupkg` (symbols packages, `.snupkg`, are left unsigned), then runs `dotnet nuget verify --signatures` and checks that the assemblies inside the `.nupkg` carry a
 valid Authenticode signature. Only a certificate in the Windows certificate store (CurrentUser\My or
 LocalMachine\My) is supported, selected with `LOCKFOB_SIGN_CERT_THUMBPRINT` (SHA-1 or SHA-256; optional
 `LOCKFOB_SIGN_TIMESTAMP_URL`). The script never handles passwords or key material, and nothing is stored in the
@@ -54,7 +56,8 @@ dotnet build src/LockFob -c Release
 pwsh build/sign.ps1 -Artifacts artifacts          # -Stage All: sign assemblies, pack --no-build, sign packages
 ```
 
-`-Stage Assemblies` and `-Stage Packages` run the halves separately; `-SelfTest` checks the composed command lines
+`-Stage All` first removes any existing `.nupkg`/`.snupkg` files from the artifacts directory so only freshly packed
+packages are signed. `-Stage Assemblies` and `-Stage Packages` run the halves separately; `-SelfTest` checks the composed command lines
 without a certificate. `dotnet pack --no-build` packs the `bin/` copies of `LockFob.dll` (verified), so the signed
 assemblies are what ends up in the package.
 

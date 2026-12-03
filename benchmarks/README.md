@@ -74,9 +74,12 @@ the timeout scenario includes about 10 ms of timer latency by design.
 
 ## Known findings
 
-- NeoSmart.AsyncLock 3.2.1: lost wake-up. With 64 or more waiters, a mass cancellation immediately followed by a
-  release leaves the remaining waiters pending although the lock is free (reproduced outside the oracle). It is
-  excluded from `MutexCancelBench`, which would otherwise hang.
+- NeoSmart.AsyncLock 3.2.1: observed in this repository's validation harness (`dotnet run -c Release --project
+  benchmarks/LockFob.Benchmarks -- --validate-only`, NeoSmart.AsyncLock 3.2.1, observed on 2026-12-02): with 64 or more
+  waiters, a mass cancellation immediately followed by a release left the remaining waiters pending although the lock
+  was free. It was also reproduced outside the oracle, in the harness's own workload code. This was observed only in
+  that harness and has not been reported upstream; no wider claim about the library is made. The library is excluded
+  from `MutexCancelBench`, which would otherwise hang.
 - SemaphoreSlim: cancel/grant race. A waiter whose token was cancelled before the release can still be granted the
   semaphore, so the amount of work in the cancellation scenario varies from run to run. That row is not like-for-like
   with LockFob, where the outcome is deterministic.

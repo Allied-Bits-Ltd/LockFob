@@ -105,11 +105,12 @@ warnings and exit with code 0. See [building.md](building.md).
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on pushes and pull requests to `main`. A test job on `windows-latest`, `ubuntu-latest`,
+`.github/workflows/ci.yml` runs on pushes and pull requests to `main`, and can be started manually
+(`workflow_dispatch`). A newer run for the same ref cancels an older one only for pull requests. A test job on `windows-latest`, `ubuntu-latest`,
 `ubuntu-24.04-arm` and `macos-latest` builds `LockFob.slnx` in Release and runs `LockFob.Tests` (plus `net481` on
 Windows), `LockFob.Tests.Hooks`, `LockFob.Coyote` and the 60-second stress run; test results and logs are uploaded
-when a job fails. A separate job publishes and runs the Native AOT smoke app on `ubuntu-latest` (skipped with a
-warning if clang or the zlib headers are missing). A Windows job packs the library, runs `build/verify-package.ps1`
+when a job fails. A separate job installs clang and the zlib headers, then publishes and runs the Native AOT smoke app on
+`ubuntu-latest`; the job fails if the toolchain is still missing. A Windows job packs the library, runs `build/verify-package.ps1`
 and uploads the package as `UNSIGNED-NOT-FOR-RELEASE-nupkg`.
 
 CI has no access to the strong-name key or to any code-signing certificate and references no secrets: each job

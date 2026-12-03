@@ -41,10 +41,11 @@ public class ResourceTests
     }
 
     /// <summary>
-    /// A waiter's registration and timer are created with execution-context flow suppressed, and nothing the lock
-    /// keeps after the wait ends refers to the awaiting code's context: a large object held in an
-    /// <see cref="AsyncLocal{T}"/> of the waiting flow is collectable once the wait is cancelled, while the lock, the
-    /// holder and the token source are all still alive.
+    /// Checks that nothing retains the awaiting code's captured execution context after the wait ends: a large object
+    /// held in an <see cref="AsyncLocal{T}"/> of the waiting flow is collectable once the wait is cancelled, while the
+    /// lock, the holder and the token source are all still alive. A positive control first checks that the object is
+    /// still alive while the wait is pending (the pending await legitimately holds the context). This does not
+    /// establish by itself which internal mechanism avoids the capture.
     /// </summary>
     [Fact]
     public async Task CancelledWaiter_ReleasesCapturedExecutionContext()
@@ -55,6 +56,9 @@ public class ResourceTests
 
         var (observed, payload) = StartWaitInOwnContext(l, cts.Token);
         Assert.Equal(1, l.QueuedCount);
+
+        // Positive control: while the wait is pending, the payload is reachable through the awaiting flow's context.
+        Assert.Equal(1, CountAliveAfterCollect([payload]));
 
         cts.Cancel();
         Assert.True(await TestUtil.CompletesWithin(observed!, s_generous));

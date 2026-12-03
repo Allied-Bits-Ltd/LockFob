@@ -18,8 +18,9 @@ namespace LockFob;
 /// <para>Per-key state exists only while the key is held or waited on; it is created on demand and
 /// removed as soon as its last holder or waiter leaves. All key comparisons go through the comparer
 /// supplied at construction (or <see cref="EqualityComparer{T}.Default"/>); the lock never compares keys
-/// itself. If the comparer throws, the exception propagates from the call that needed it and no state
-/// for that call is left behind. Keys are retained (referenced) only while they are held or waited on.</para>
+/// itself. If the comparer throws during an acquisition call, the exception propagates from that call and no
+/// state for it is left behind. If it throws on a release, cancellation or timeout exit path, the exception is
+/// swallowed and a retired entry may remain until the next acquisition of that key (see <see cref="Count"/>). Keys are retained (referenced) only while they are held or waited on.</para>
 /// <para>The lock is not reentrant: a holder of a key that acquires the same key again and awaits the result
 /// waits for itself and never completes. A <see cref="Releaser"/> may be disposed on any thread.</para>
 /// </remarks>
