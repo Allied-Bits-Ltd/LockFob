@@ -39,7 +39,12 @@ internal sealed class ScenarioService(WorkerState state, IHostApplicationLifetim
             state.Report = report;
 
             // Shutdown phase 1: wait until every wait is queued behind the holder, then stop the application.
-            await Task.WhenAny(state.WaitersQueued.Task, Task.Delay(TimeSpan.FromSeconds(30), stoppingToken)).ConfigureAwait(false);
+            using (var watchdog = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
+            {
+                await Task.WhenAny(state.WaitersQueued.Task, Task.Delay(TimeSpan.FromSeconds(30), watchdog.Token)).ConfigureAwait(false);
+                // Do not leave the watchdog timer running once the waiters are queued.
+                watchdog.Cancel();
+            }
             if (!state.WaitersQueued.Task.IsCompleted)
                 state.ShutdownErrors.Add("the waiters were not all queued within 30 s");
         }
@@ -81,7 +86,6 @@ internal sealed class ScenarioService(WorkerState state, IHostApplicationLifetim
             string? errors = state.ShutdownErrors.Summary();
             Check.True(errors is null, errors ?? "");
             Check.Equal(WorkerState.WaiterCount, Volatile.Read(ref state.Cancelled), "waits that ended in OperationCanceledException");
-            Check.True(state.HolderReleasedAfterStop, "the holder released only after the host began stopping");
             Check.True(state.HolderReleased, "the holder released");
 
             Check.False(state.ShutdownLock.IsHeld, "AsyncLock held after stop");

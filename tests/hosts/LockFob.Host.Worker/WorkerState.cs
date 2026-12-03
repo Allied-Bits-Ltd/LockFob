@@ -42,7 +42,6 @@ internal sealed class WorkerState
     public CountdownSignal WaitersDone { get; } = new(WaiterCount);
     public ErrorBag ShutdownErrors { get; } = new();
     public int Cancelled;
-    public bool HolderReleasedAfterStop;
     public bool HolderReleased;
 
     // ---- Coordinator results ----

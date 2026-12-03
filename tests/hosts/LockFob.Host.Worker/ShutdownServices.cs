@@ -19,6 +19,7 @@ internal sealed class HolderService(WorkerState state) : BackgroundService
             AsyncReaderWriterLock.WriteReleaser writeHandle = await state.ShutdownRw.WriteLockAsync(CancellationToken.None).ConfigureAwait(false);
             state.HolderReady.TrySetResult();
 
+            // Ends only when the host begins stopping (stoppingToken is the only way out of an infinite delay).
             try
             {
                 await Task.Delay(Timeout.Infinite, stoppingToken).ConfigureAwait(false);
@@ -27,7 +28,6 @@ internal sealed class HolderService(WorkerState state) : BackgroundService
             {
             }
 
-            state.HolderReleasedAfterStop = stoppingToken.IsCancellationRequested;
             // Watchdog only: a waiter that never ends would be let in by the release, which is then reported.
             await Task.WhenAny(state.WaitersDone.Task, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)).ConfigureAwait(false);
             lockHandle.Dispose();

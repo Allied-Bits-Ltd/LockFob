@@ -28,7 +28,14 @@ try
         builder.Logging.ClearProviders();
         builder.Logging.AddSimpleConsole();
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
-        builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(10));
+        builder.Services.Configure<HostOptions>(o =>
+        {
+            o.ShutdownTimeout = TimeSpan.FromSeconds(10);
+            // Worker.ShutdownCancelsWaits depends on the sequential stop in reverse registration order: the waiters
+            // (registered after the holder) see their stopping token cancelled before the holder stops. Set
+            // explicitly so a changed default cannot silently reorder the stop.
+            o.ServicesStopConcurrently = false;
+        });
         builder.Services.AddSingleton(state);
 
         // Registration order matters: the holder takes the locks before the waiters queue behind it.
