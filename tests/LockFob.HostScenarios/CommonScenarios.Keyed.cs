@@ -22,6 +22,7 @@ public static partial class CommonScenarios
         {
             for (int i = 0; i < Rounds; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 using (await l.LockAsync(key))
                 {
                     env.AssertContext();

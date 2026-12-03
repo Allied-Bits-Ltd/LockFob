@@ -21,6 +21,7 @@ public static partial class CommonScenarios
         {
             for (int i = 0; i < Rounds; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 using (await l.LockAsync())
                 {
                     env.AssertContext();
@@ -84,7 +85,6 @@ public static partial class CommonScenarios
         AsyncLock.Releaser holder = await l.LockAsync();
         env.AssertContext();
         int inside = 1;
-        bool releaseReturned = false;
 
         Task waiter = WaiterAsync();
         Check.False(waiter.IsCompleted, "waiter queued behind the holder");
@@ -102,10 +102,8 @@ public static partial class CommonScenarios
             {
                 t_releaseInProgress = false;
             }
-            Volatile.Write(ref releaseReturned, true);
         });
         env.AssertContext();
-        Check.True(Volatile.Read(ref releaseReturned), "releasing Dispose() returned");
 
         await waiter;
         env.AssertContext();

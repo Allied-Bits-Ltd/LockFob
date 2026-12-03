@@ -1,10 +1,6 @@
 // Copyright (c) Allied Bits Ltd.
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 
-// These tests choose their tokens deliberately (none, or a specific CTS): passing TestContext's token
-// would change which path (armed or not) a wait takes.
-#pragma warning disable xUnit1051
-
 using LockFob.HostScenarios;
 
 namespace LockFob.Tests;

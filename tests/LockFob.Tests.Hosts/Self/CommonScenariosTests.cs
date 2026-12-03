@@ -56,7 +56,8 @@ public class CommonScenariosTests
         Assert.True(ok.Status == ScenarioStatus.Passed, ok.Message);
 
         // A broken context whose Post runs callbacks inline: the waiter resumes on the releaser's pool thread,
-        // inside its Dispose(). An AssertContext that checks the thread id catches it.
+        // inside its Dispose(). An AssertContext that checks the thread id catches it (the failure may come from the
+        // main body's AssertContext as well, so this case alone does not prove the marker check; byFlag below does).
         HostReport byThread = await RunUnderInlineContext(broken => new ScenarioEnvironment(
             () => Check.Equal(broken.OwnerThreadId, Environment.CurrentManagedThreadId, "on the context's thread"),
             false, false), scenario);

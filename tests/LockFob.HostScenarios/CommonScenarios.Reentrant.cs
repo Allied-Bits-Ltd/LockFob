@@ -21,6 +21,7 @@ public static partial class CommonScenarios
         {
             for (int i = 0; i < Rounds; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 using ReentrantAsyncLock.Scope scope = await l.LockAsync();
                 env.AssertContext();
                 Check.Equal(1, Interlocked.Increment(ref inside), "top-level holders");
