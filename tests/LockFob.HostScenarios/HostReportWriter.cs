@@ -45,7 +45,12 @@ public static class HostReportWriter
     /// <summary>Writes to a temp file then moves it, so a crash never leaves a half report.</summary>
     public static void WriteToFile(HostReport report, string path)
     {
+        if (path is null)
+            throw new ArgumentNullException(nameof(path));
         string json = ToJson(report);
+        string? dir = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
         string tmp = path + ".tmp";
         File.WriteAllText(tmp, json, new UTF8Encoding(false));
 #if NET
@@ -71,8 +76,23 @@ public static class HostReportWriter
             return;
         }
         sb.Append('"');
-        foreach (char c in value)
+        for (int i = 0; i < value.Length; i++)
         {
+            char c = value[i];
+            if (char.IsSurrogate(c))
+            {
+                if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+                {
+                    sb.Append(c).Append(value[++i]);
+                }
+                else
+                {
+                    // A lone surrogate is not valid UTF-8 output; escape it so the file stays well-formed.
+                    sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                }
+                continue;
+            }
+
             switch (c)
             {
                 case '"': sb.Append("\\\""); break;

@@ -6,6 +6,14 @@ using System.Globalization;
 
 namespace LockFob.HostScenarios;
 
+/// <summary>
+/// Runs scenarios sequentially and reports each as passed, failed or skipped.
+/// </summary>
+/// <remarks>
+/// The per-scenario watchdog only interrupts a scenario that yields: a scenario body that blocks synchronously
+/// before its first await never returns its task, so the watchdog cannot start and the runner is stuck with it.
+/// The host-process timeout of the orchestrator covers that case.
+/// </remarks>
 public static class ScenarioRunner
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
@@ -39,19 +47,19 @@ public static class ScenarioRunner
     private static async Task<ScenarioResult> RunOneAsync(IScenario scenario, ScenarioEnvironment env, TimeSpan timeout)
     {
         var result = new ScenarioResult { Name = scenario.Name };
-        string? skip = (scenario as Scenario)?.SkipWhen?.Invoke(env);
-        if (skip is not null)
-        {
-            result.Status = ScenarioStatus.Skipped;
-            result.Message = skip;
-            return result;
-        }
-
         var sw = Stopwatch.StartNew();
         using var cts = new CancellationTokenSource();
         using var delayCts = new CancellationTokenSource();
         try
         {
+            string? skip = (scenario as Scenario)?.SkipWhen?.Invoke(env);
+            if (skip is not null)
+            {
+                result.Status = ScenarioStatus.Skipped;
+                result.Message = skip;
+                return result;
+            }
+
             Task run = scenario.RunAsync(env, cts.Token);
             Task winner = await Task.WhenAny(run, Task.Delay(timeout, delayCts.Token)).ConfigureAwait(true);
             if (winner != run)

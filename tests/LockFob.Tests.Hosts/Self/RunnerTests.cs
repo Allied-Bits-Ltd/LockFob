@@ -63,6 +63,16 @@ public class RunnerTests
     }
 
     [Fact]
+    public async Task ThrowingSkipWhen_IsFailed()
+    {
+        HostReport r = await Run(
+            [new Scenario("A", (_, _) => Task.CompletedTask, _ => throw new InvalidOperationException("bad skip")),
+             new Scenario("B", (_, _) => Task.CompletedTask)]);
+        Assert.Equal([ScenarioStatus.Failed, ScenarioStatus.Passed], r.Scenarios.Select(s => s.Status));
+        Assert.Equal("InvalidOperationException: bad skip", r.Scenarios[0].Message);
+    }
+
+    [Fact]
     public async Task Filter_RunsOnlyNamed()
     {
         HostReport r = await Run(

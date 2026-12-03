@@ -34,6 +34,11 @@ public static class Check
         {
             return ex;
         }
+        catch (ScenarioFailedException)
+        {
+            // A failed check inside the action is the real failure: report it unchanged.
+            throw;
+        }
         catch (Exception ex)
         {
             throw new ScenarioFailedException($"{what}: expected {typeof(TEx).Name}, got {ex.GetType().Name}");

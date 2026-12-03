@@ -52,6 +52,43 @@ public class ReportWriterTests
     }
 
     [Fact]
+    public void LoneSurrogate_IsEscaped()
+    {
+        // Lone high, lone low, reversed pair; a valid pair (U+1F600) stays raw.
+        string json = HostReportWriter.ToJson(new HostReport
+        {
+            Host = "X",
+            Scenarios = { new ScenarioResult { Name = "A", Message = "a\uD800b\uDC00c\uDC00\uD800d\U0001F600" } },
+        });
+
+        Assert.Contains("a\\ud800b\\udc00c\\udc00\\ud800d\U0001F600", json, StringComparison.Ordinal);
+        string withoutPair = json.Replace("\U0001F600", "", StringComparison.Ordinal);
+        Assert.DoesNotContain(withoutPair, char.IsSurrogate);
+    }
+
+    [Fact]
+    public void WriteToFile_CreatesDirectoryAndReadsBack()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "lockfob-report-" + Guid.NewGuid().ToString("N"));
+        string dir = Path.Combine(root, "sub", "dir");
+        string path = Path.Combine(dir, "report.json");
+        try
+        {
+            HostReportWriter.WriteToFile(new HostReport { Host = "Console", Variant = "default" }, path);
+
+            HostReport back = HostReportReader.Parse(File.ReadAllText(path));
+            Assert.Equal("Console", back.Host);
+            Assert.Equal("default", back.Variant);
+            Assert.Equal(["report.json"], Directory.GetFiles(dir).Select(Path.GetFileName));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void NullContextType_RoundTrips()
     {
         HostReport back = HostReportReader.Parse(HostReportWriter.ToJson(new HostReport { Host = "Console" }));
