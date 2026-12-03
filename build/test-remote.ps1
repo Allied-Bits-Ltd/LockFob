@@ -117,15 +117,19 @@ for c in pwsh "$HOME/.dotnet/tools/pwsh" /usr/local/bin/pwsh /opt/homebrew/bin/p
          /usr/local/microsoft/powershell/7/pwsh \
          pwsh-preview /usr/local/bin/pwsh-preview /usr/local/microsoft/powershell/7-preview/pwsh; do
   p=$(command -v "$c" 2>/dev/null) || continue
-  m=$("$p" -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.Major' 2>/dev/null | tr -d '\r')
+  m=$("$p" -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.Major' </dev/null 2>/dev/null | tr -d '\r')
   case "$m" in ''|*[!0-9]*) continue ;; esac
   if [ "$m" -ge 7 ]; then echo "PWSH=$p"; exit 0; fi
 done
 exit 1
 '@ -replace "`r", ''
     $remotePwsh = $null
-    $probeOut = $probe | ssh @sshOpts $Target 'bash -s'
-    if ($LASTEXITCODE -eq 0 -and "$probeOut" -match 'PWSH=(\S+)') { $remotePwsh = $Matches[1] }
+    $probeOut = @($probe | ssh @sshOpts $Target 'bash -s')
+    if ($LASTEXITCODE -eq 0) {
+        # The whole line: the path may contain spaces.
+        $pwshLine = $probeOut | Where-Object { $_ -match '^PWSH=(.+)$' } | Select-Object -First 1
+        if ($pwshLine -and $pwshLine -match '^PWSH=(.+)$') { $remotePwsh = $Matches[1].TrimEnd("`r") }
+    }
     Write-Host "== remote PowerShell: $(if ($remotePwsh) { $remotePwsh } else { 'not found' })"
     $keyMode = 'remote'
     if ($CopyLocalKey) { $keyMode = 'copy-local' }
@@ -162,16 +166,17 @@ cd "$HOME/__RDIR__"
 chmod 700 .
 PWSH='__PWSH__'
 tar -xf src.tar && rm -f src.tar
-if [ -f keys.tar ]; then tar -xf keys.tar && rm -f keys.tar; else "$PWSH" -NoProfile -File build/new-key.ps1 || exit 1; fi
+if [ -f keys.tar ]; then tar -xf keys.tar && rm -f keys.tar; else "$PWSH" -NoProfile -File build/new-key.ps1 </dev/null || exit 1; fi
 chmod 600 build/LockFob.snk
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 COYOTE_CLI_TELEMETRY_OPTOUT=1
 echo "== env: $(uname -srm)"; (grep PRETTY_NAME /etc/os-release 2>/dev/null || sw_vers 2>/dev/null) || true
-dotnet --info > dotnet-info.txt 2>&1
-echo "== dotnet --version"; dotnet --version
-echo "== dotnet --list-sdks"; dotnet --list-sdks
-echo "== dotnet --list-runtimes"; dotnet --list-runtimes
+dotnet --info > dotnet-info.txt 2>&1 </dev/null
+echo "== dotnet --version"; dotnet --version </dev/null
+echo "== dotnet --list-sdks"; dotnet --list-sdks </dev/null
+echo "== dotnet --list-runtimes"; dotnet --list-runtimes </dev/null
 fail=0
-run() { name=$1; shift; echo "== step $name: $*"; "$@" > "$name.log" 2>&1; rc=$?; tail -n 15 "$name.log"; echo "RESULT $name exit=$rc"; [ $rc -eq 0 ] || fail=1; }
+# Every command reads /dev/null: under `bash -s` stdin is the rest of this script, which a child could swallow.
+run() { name=$1; shift; echo "== step $name: $*"; "$@" > "$name.log" 2>&1 </dev/null; rc=$?; tail -n 15 "$name.log"; echo "RESULT $name exit=$rc"; [ $rc -eq 0 ] || fail=1; }
 __STEPS__
 exit $fail
 '@
@@ -191,7 +196,9 @@ run hosts "$PWSH" -NoProfile -File build/test-hosts.ps1 -KeepResults
 tar -cf hosts-results.tar artifacts/hosts/manifest.json artifacts/hosts-results 2>/dev/null || true
 '@
     $remote = $remote.Replace('__STEPS__', $(if ($Hosts) { $hostSteps } else { $standardSteps }))
-    $remote = $remote.Replace('__PWSH__', "$remotePwsh").Replace('__RDIR__', $rdir).Replace('__SECS__', "$StressSeconds") -replace "`r", ''
+    # The probed path goes inside single quotes in the script: escape any single quote in it as '\''.
+    $quotedPwsh = "$remotePwsh".Replace("'", "'\''")
+    $remote = $remote.Replace('__PWSH__', $quotedPwsh).Replace('__RDIR__', $rdir).Replace('__SECS__', "$StressSeconds") -replace "`r", ''
     $summaryFile = Join-Path $logDir 'summary.txt'
     $remote | ssh @sshOpts $Target 'bash -s' 2>&1 | Tee-Object $summaryFile
     $sshRc = $LASTEXITCODE
