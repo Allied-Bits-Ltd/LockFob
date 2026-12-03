@@ -4,6 +4,8 @@
     <RootNamespace>LockFob</RootNamespace>
     <PackageId>AlliedBits.LockFob</PackageId>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <Description>Asynchronous locks for .NET: AsyncLock, AsyncKeyedLock, AsyncReaderWriterLock and ReentrantAsyncLock, with FIFO fairness, cancellation, timeouts and TimeProvider support.</Description>
+    <PackageTags>async;lock;mutex;semaphore;keyed;reader-writer;reentrant;concurrency</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
@@ -24,9 +26,9 @@
     <AdditionalFiles Include="PublicAPI.Shipped.txt" />
     <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
-    <InternalsVisibleTo Include="LockFob.Tests" />
-    <InternalsVisibleTo Include="LockFob.Tests.Hooks" />
-    <InternalsVisibleTo Include="LockFob.Benchmarks" />
-    <InternalsVisibleTo Include="LockFob.Stress" />
+    <InternalsVisibleTo Include="LockFob.Tests" Key="$(LockFobPublicKey)" />
+    <InternalsVisibleTo Include="LockFob.Tests.Hooks" Key="$(LockFobPublicKey)" />
+    <InternalsVisibleTo Include="LockFob.Benchmarks" Key="$(LockFobPublicKey)" />
+    <InternalsVisibleTo Include="LockFob.Stress" Key="$(LockFobPublicKey)" />
   </ItemGroup>
 </Project>

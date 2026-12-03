@@ -8,3 +8,5 @@ obj/
 BenchmarkDotNet.Artifacts/
 TestResults/
 artifacts/
+build/*.snk
+build/LockFob.publickey.props

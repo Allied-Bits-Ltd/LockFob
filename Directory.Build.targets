@@ -1,0 +1,8 @@
+<Project>
+  <Target Name="LockFobCheckStrongNameKey" BeforeTargets="CoreCompile;ResolveKeySource" Condition="'$(SignAssembly)' == 'true'">
+    <Error Condition="!Exists('$(LockFobKeyFile)')"
+           Text="Strong-name key not found at '$(LockFobKeyFile)'. Run 'pwsh build/new-key.ps1' once to generate it (see docs/building.md)." />
+    <Error Condition="'$(LockFobPublicKey)' == ''"
+           Text="LockFobPublicKey is not defined. Run 'pwsh build/new-key.ps1' to generate build/LockFob.publickey.props (see docs/building.md)." />
+  </Target>
+</Project>

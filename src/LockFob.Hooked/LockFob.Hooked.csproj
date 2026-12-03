@@ -13,8 +13,8 @@
     <Compile Include="../LockFob/**/*.cs" Exclude="../LockFob/obj/**;../LockFob/bin/**" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="LockFob.Tests" />
-    <InternalsVisibleTo Include="LockFob.Tests.Hooks" />
-    <InternalsVisibleTo Include="LockFob.Benchmarks" />
+    <InternalsVisibleTo Include="LockFob.Tests" Key="$(LockFobPublicKey)" />
+    <InternalsVisibleTo Include="LockFob.Tests.Hooks" Key="$(LockFobPublicKey)" />
+    <InternalsVisibleTo Include="LockFob.Benchmarks" Key="$(LockFobPublicKey)" />
   </ItemGroup>
 </Project>

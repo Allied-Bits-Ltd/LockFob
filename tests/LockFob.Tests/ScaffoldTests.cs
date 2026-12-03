@@ -10,4 +10,10 @@ public class ScaffoldTests
     {
         Assert.Equal("LockFob", typeof(LockFob.Internal.Validation).Assembly.GetName().Name);
     }
+
+    [Fact]
+    public void StrongName_PublicKeyToken_IsSet()
+    {
+        Assert.NotEmpty(typeof(AsyncLock).Assembly.GetName().GetPublicKeyToken()!);
+    }
 }
