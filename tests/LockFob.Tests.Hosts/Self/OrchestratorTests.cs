@@ -191,6 +191,40 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     }
 
     [Fact]
+    public async Task BrowserThatNeverRequestsThePage_IsRetriedOnceThenFails()
+    {
+        // `dotnet` stands in for a browser that starts but never requests the page: it rejects the browser flags and
+        // exits at once, which is the "start-up failure" the launcher retries exactly once.
+        string exe = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+        string? dotnet = (Environment.GetEnvironmentVariable("PATH") ?? "")
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Select(dir => Path.Combine(dir.Trim('"'), exe))
+            .FirstOrDefault(File.Exists);
+        if (dotnet is null)
+            Assert.Skip("dotnet not found on PATH");
+        HostEntry entry = HostCatalog.Find("BlazorWasm", "default");
+        string site = Path.Combine(Path.GetTempPath(), "lockfob-no-request-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(site);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(site, "index.html"), "<!DOCTYPE html>", TestContext.Current.CancellationToken);
+            var fake = new BrowserCandidate("FakeBrowser", BrowserKind.Chromium, [dotnet], []);
+            var launcher = new BrowserLauncher(console.RepoRoot, TimeSpan.FromSeconds(30), [fake]);
+            HostRun run = await launcher.RunAsync(entry, new ManifestHost("BlazorWasm", "default", "built", site, null),
+                TestContext.Current.CancellationToken);
+            Assert.Null(run.Report);
+            Assert.NotNull(run.Failure);
+            Assert.StartsWith("BlazorWasm/default FakeBrowser exited with code", run.Failure);
+            Assert.Contains("NOTE: attempt 1: FakeBrowser never requested the page", run.Failure);
+            Assert.Contains(run.Failure, Expectations.Verify(entry, run));
+        }
+        finally
+        {
+            Directory.Delete(site, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task SilentPage_BrowserIsKilledAndFails()
     {
         if (BrowserLauncher.Find(BrowserLauncher.DefaultBrowsers()) is null)

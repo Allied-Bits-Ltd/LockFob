@@ -50,8 +50,16 @@ internal sealed class BrowserLauncher : IHostLauncher
     {
         _repoRoot = repoRoot;
         _timeout = timeout ?? DefaultTimeout;
+        _startupTimeout = _timeout < StartupTimeout ? _timeout : StartupTimeout;
         _browsers = browsers ?? DefaultBrowsers();
     }
+
+    /// <summary>How long a started browser may take to request the page before the attempt counts as a failed start.</summary>
+    public static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(60);
+
+    private readonly TimeSpan _startupTimeout;
+
+    private sealed record AttemptResult(string? Failure, int ExitCode, bool PageNeverRequested);
 
     /// <summary>Process id of the most recent browser (for self-tests).</summary>
     public int? LastProcessId { get; private set; }
@@ -155,56 +163,34 @@ internal sealed class BrowserLauncher : IHostLauncher
             return new HostRun(null, -1, "", $"{id}: {NoBrowserMessage}");
         LastBrowser = browser.Value.Browser.Name;
 
-        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        watchdog.CancelAfter(_timeout);
         var reported = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        WebApplication app = CreateServer(root, reported);
-        string profile = Path.Combine(ProfileRoot(browser.Value.Executable), "lockfob-browser-" + Guid.NewGuid().ToString("N"));
+        var pageRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        WebApplication app = CreateServer(root, reported, pageRequested);
         var tail = new OutputTail(ProcessLauncher.TailLines);
+        string? retryNote = null;
         try
         {
-            await app.StartAsync(watchdog.Token).ConfigureAwait(false);
+            await app.StartAsync(ct).ConfigureAwait(false);
             Uri pageUrl = PageUrl(app, entry.Variant);
-            Directory.CreateDirectory(profile);
-            ProcessStartInfo psi = StartInfo(browser.Value.Browser.Kind, browser.Value.Executable, profile, pageUrl);
-            using var process = new Process { StartInfo = psi };
-            process.OutputDataReceived += (_, e) => tail.Add(e.Data);
-            process.ErrorDataReceived += (_, e) => tail.Add(e.Data);
-            try
+
+            // A headless browser on a CI runner occasionally starts but never requests the page (its network service
+            // crashes during start-up). Only that case is retried, once, with a fresh profile: once the page has been
+            // requested, a page that fails or never reports fails the run as before.
+            for (int attempt = 1; ; attempt++)
             {
-                process.Start();
-            }
-            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-            {
-                return new HostRun(null, -1, "", $"{id} could not start {LastBrowser} ({psi.FileName}): {ex.Message}");
-            }
-            LastProcessId = process.Id;
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            try
-            {
-                Task exited = process.WaitForExitAsync(watchdog.Token);
-                Task first = await Task.WhenAny(reported.Task, exited).ConfigureAwait(false);
-                if (first == exited)
-                    await exited.ConfigureAwait(false); // Throws on the watchdog.
-                if (!reported.Task.IsCompleted)
+                AttemptResult result = await RunBrowserOnceAsync(id, browser.Value, pageUrl, reported, pageRequested, tail, ct)
+                    .ConfigureAwait(false);
+                if (result.Failure is null)
+                    break;
+                if (result.PageNeverRequested && attempt == 1)
                 {
-                    string t = tail.ToString();
-                    return new HostRun(null, process.ExitCode, t, string.Create(CultureInfo.InvariantCulture,
-                        $"{id} {LastBrowser} exited with code {process.ExitCode} before the page posted its report. Output tail:\n{t}"));
+                    retryNote = string.Create(CultureInfo.InvariantCulture,
+                        $"NOTE: attempt 1: {LastBrowser} never requested the page within {_startupTimeout.TotalSeconds:0.###} s; retried once with a fresh profile.");
+                    tail.Add(retryNote);
+                    continue;
                 }
-            }
-            catch (OperationCanceledException) when (watchdog.IsCancellationRequested)
-            {
-                ct.ThrowIfCancellationRequested();
                 string t = tail.ToString();
-                return new HostRun(null, -1, t, string.Create(CultureInfo.InvariantCulture,
-                    $"{id} timed out after {_timeout.TotalSeconds:0.###} s waiting for the page's report ({LastBrowser}); browser process tree killed. Output tail:\n{t}"));
-            }
-            finally
-            {
-                if (!process.HasExited)
-                    ProcessTree.Kill(process);
+                return new HostRun(null, result.ExitCode, t, result.Failure + (retryNote is null ? "" : "\n" + retryNote) + " Output tail:\n" + t);
             }
 
             string json = await reported.Task.ConfigureAwait(false);
@@ -224,6 +210,77 @@ internal sealed class BrowserLauncher : IHostLauncher
         {
             await app.StopAsync(CancellationToken.None).ConfigureAwait(false);
             await app.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// One browser start with a fresh profile, bounded by the run watchdog. Returns null Failure once the page posted
+    /// its report; PageNeverRequested marks a start in which the browser never asked the server for anything.
+    /// </summary>
+    private async Task<AttemptResult> RunBrowserOnceAsync(string id, (BrowserCandidate Browser, string Executable) browser,
+        Uri pageUrl, TaskCompletionSource<string> reported, TaskCompletionSource pageRequested, OutputTail tail, CancellationToken ct)
+    {
+        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        watchdog.CancelAfter(_timeout);
+        string profile = Path.Combine(ProfileRoot(browser.Executable), "lockfob-browser-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(profile);
+            ProcessStartInfo psi = StartInfo(browser.Browser.Kind, browser.Executable, profile, pageUrl);
+            using var process = new Process { StartInfo = psi };
+            process.OutputDataReceived += (_, e) => tail.Add(e.Data);
+            process.ErrorDataReceived += (_, e) => tail.Add(e.Data);
+            try
+            {
+                process.Start();
+            }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+            {
+                return new AttemptResult($"{id} could not start {LastBrowser} ({psi.FileName}): {ex.Message}.", -1, false);
+            }
+            LastProcessId = process.Id;
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            try
+            {
+                Task exited = process.WaitForExitAsync(watchdog.Token);
+                if (_startupTimeout < _timeout && !pageRequested.Task.IsCompleted)
+                {
+                    Task startup = Task.Delay(_startupTimeout, watchdog.Token);
+                    Task early = await Task.WhenAny(pageRequested.Task, reported.Task, exited, startup).ConfigureAwait(false);
+                    if (early == startup && !pageRequested.Task.IsCompleted)
+                    {
+                        return new AttemptResult(string.Create(CultureInfo.InvariantCulture,
+                            $"{id} {LastBrowser} never requested the page within {_startupTimeout.TotalSeconds:0.###} s; browser process tree killed."),
+                            -1, PageNeverRequested: true);
+                    }
+                }
+                Task first = await Task.WhenAny(reported.Task, exited).ConfigureAwait(false);
+                if (first == exited)
+                    await exited.ConfigureAwait(false); // Throws on the watchdog.
+                if (!reported.Task.IsCompleted)
+                {
+                    return new AttemptResult(string.Create(CultureInfo.InvariantCulture,
+                        $"{id} {LastBrowser} exited with code {process.ExitCode} before the page posted its report."),
+                        process.ExitCode, !pageRequested.Task.IsCompleted);
+                }
+                return new AttemptResult(null, 0, false);
+            }
+            catch (OperationCanceledException) when (watchdog.IsCancellationRequested)
+            {
+                ct.ThrowIfCancellationRequested();
+                return new AttemptResult(string.Create(CultureInfo.InvariantCulture,
+                    $"{id} timed out after {_timeout.TotalSeconds:0.###} s waiting for the page's report ({LastBrowser}); browser process tree killed."),
+                    -1, false);
+            }
+            finally
+            {
+                if (!process.HasExited)
+                    ProcessTree.Kill(process);
+            }
+        }
+        finally
+        {
             DeleteProfile(profile);
         }
     }
@@ -236,8 +293,11 @@ internal sealed class BrowserLauncher : IHostLauncher
             $"http://127.0.0.1:{bound.Port}/?variant={Uri.EscapeDataString(variant)}"));
     }
 
-    /// <summary>Kestrel on 127.0.0.1 (free port): <c>POST /report</c> completes <paramref name="reported"/>; everything else is a static file.</summary>
-    private static WebApplication CreateServer(string root, TaskCompletionSource<string> reported)
+    /// <summary>
+    /// Kestrel on 127.0.0.1 (free port): <c>POST /report</c> completes <paramref name="reported"/>; everything else is a
+    /// static file. The first request of any kind completes <paramref name="pageRequested"/>.
+    /// </summary>
+    private static WebApplication CreateServer(string root, TaskCompletionSource<string> reported, TaskCompletionSource pageRequested)
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -248,6 +308,11 @@ internal sealed class BrowserLauncher : IHostLauncher
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(o => o.Listen(IPAddress.Loopback, 0));
         WebApplication app = builder.Build();
+        app.Use((context, next) =>
+        {
+            pageRequested.TrySetResult();
+            return next(context);
+        });
         app.MapPost("/report", async (HttpContext context) =>
         {
             using var reader = new StreamReader(context.Request.Body);
