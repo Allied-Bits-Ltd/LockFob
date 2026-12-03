@@ -150,6 +150,22 @@ foreach ($h in $onlyHosts) {
 }
 Write-Host "Environment: $Environment; configuration: $Configuration"
 
+# On macOS, build with the newest Xcode installed in /Applications rather than whichever one `xcode-select` happens to
+# point at (machines often keep an older Xcode selected). DEVELOPER_DIR applies to this script and its children only;
+# an explicit DEVELOPER_DIR from the caller wins.
+if ($IsMacOS -and -not $env:DEVELOPER_DIR) {
+    $newestXcode = Get-ChildItem -Path '/Applications' -Filter 'Xcode*.app' -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            $v = (& defaults read (Join-Path $_.FullName 'Contents/Info') CFBundleShortVersionString 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $v -match '^\d+(\.\d+)*$') { [pscustomobject]@{ Path = $_.FullName; Version = [version]($v + $(if ($v -notmatch '\.') { '.0' })) } }
+        } |
+        Sort-Object Version -Descending | Select-Object -First 1
+    if ($newestXcode) {
+        $env:DEVELOPER_DIR = Join-Path $newestXcode.Path 'Contents/Developer'
+        Write-Host "Xcode: $($newestXcode.Version) ($($newestXcode.Path))"
+    }
+}
+
 function Get-Rid {
     $info = & dotnet --info 2>$null
     $line = $info | Where-Object { $_ -match '^\s*RID:\s*(\S+)' } | Select-Object -First 1
