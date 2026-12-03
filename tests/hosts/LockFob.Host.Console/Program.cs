@@ -6,6 +6,7 @@ using LockFob.Host.Console;
 using LockFob.HostScenarios;
 
 HostSettings settings = HostSettings.FromEnvironment();
+string[] variants = ["default", "servergc", "restricted-pool"];
 if (settings.ResultsPath is null)
 {
     Console.Error.WriteLine("Usage: set LOCKFOB_HOST_RESULTS=<report.json> [LOCKFOB_HOST_VARIANT=default|servergc|restricted-pool]");
@@ -19,7 +20,15 @@ try
     if (settings.Diag == "hang")
         Thread.Sleep(Timeout.Infinite);
 
-    if (settings.Variant == "servergc" && !GCSettings.IsServerGC)
+    if (Array.IndexOf(variants, settings.Variant) < 0)
+    {
+        report = HarnessFailure(settings, $"unknown LOCKFOB_HOST_VARIANT '{settings.Variant}' (expected {string.Join(", ", variants)})");
+    }
+    else if (settings.Diag is not null && settings.Diag != "crash" && !settings.Diag.StartsWith("drop:", StringComparison.Ordinal))
+    {
+        report = HarnessFailure(settings, $"unknown LOCKFOB_HOST_DIAG '{settings.Diag}' (expected hang, crash or drop:<scenario>)");
+    }
+    else if (settings.Variant == "servergc" && !GCSettings.IsServerGC)
     {
         report = HarnessFailure(settings, "variant servergc but server GC is off");
     }
@@ -56,7 +65,15 @@ catch (Exception ex)
     report = HarnessFailure(settings, ex.ToString());
 }
 
-HostReportWriter.WriteToFile(report, settings.ResultsPath);
+try
+{
+    HostReportWriter.WriteToFile(report, settings.ResultsPath);
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine("Could not write the host report to " + settings.ResultsPath + ": " + ex);
+    return 2;
+}
 return report.ExitCode;
 
 static HostReport HarnessFailure(HostSettings settings, string error) => new()

@@ -8,13 +8,42 @@ using LockFob.HostScenarios;
 HostSettings settings = HostSettings.FromEnvironment();
 if (settings.ResultsPath is not null)
 {
-    var env = new ScenarioEnvironment(
-        () => LockFob.HostScenarios.Check.True(SynchronizationContext.Current is null, "SynchronizationContext.Current is null"),
-        isSingleThreaded: false,
-        canBlockThreads: true);
-    HostReport report = await ScenarioRunner.RunAsync("Aot", "default", env, CommonScenarios.All, settings.Filter);
-    HostReportWriter.WriteToFile(report, settings.ResultsPath);
-    return report.ExitCode;
+    try
+    {
+        var env = new ScenarioEnvironment(
+            () => LockFob.HostScenarios.Check.True(SynchronizationContext.Current is null, "SynchronizationContext.Current is null"),
+            isSingleThreaded: false,
+            canBlockThreads: true);
+        HostReport report = await ScenarioRunner.RunAsync("Aot", "default", env, CommonScenarios.All, settings.Filter);
+        HostReportWriter.WriteToFile(report, settings.ResultsPath);
+        return report.ExitCode;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine(ex.ToString());
+        try
+        {
+            // Best effort: a harness-error report lets the orchestrator show the cause.
+            HostReportWriter.WriteToFile(
+                new HostReport
+                {
+                    Host = "Aot",
+                    Variant = "default",
+                    Framework = RuntimeFacts.Framework,
+                    Architecture = RuntimeFacts.Architecture,
+                    IsBrowser = RuntimeFacts.IsBrowser,
+                    IsMultithreaded = RuntimeFacts.IsMultithreaded,
+                    LibraryTarget = RuntimeFacts.LibraryTarget,
+                    HarnessError = ex.ToString(),
+                },
+                settings.ResultsPath);
+        }
+        catch (Exception writeEx)
+        {
+            Console.Error.WriteLine("Could not write the host report: " + writeEx);
+        }
+        return 2;
+    }
 }
 
 // Exercises every primitive; each acquisition is released in a finally block. Exit code 0 means success.
