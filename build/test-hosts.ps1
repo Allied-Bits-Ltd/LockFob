@@ -29,7 +29,7 @@ $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------------------------------------------------------
 # Expected host variants per environment ('Host/Variant'). Every expected variant must be built, or allow-listed below.
-$portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default')
+$portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default', 'Worker/default')
 $ExpectedHosts = @{
     'local-windows' = $portable
     'local-linux'   = $portable
@@ -62,6 +62,7 @@ $AllowedSkips = @{
 $HostBuilds = [ordered]@{
     'Console' = @{ Project = 'tests/hosts/LockFob.Host.Console/LockFob.Host.Console.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Console.dll' }
     'Aot'     = @{ Project = 'tests/LockFob.AotSmoke/LockFob.AotSmoke.csproj'; Kind = 'aot'; Output = 'LockFob.AotSmoke{exe}' }
+    'Worker'  = @{ Project = 'tests/hosts/LockFob.Host.Worker/LockFob.Host.Worker.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Worker.dll' }
 }
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -124,10 +125,15 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir) {
 $rows = [System.Collections.Generic.List[object]]::new()
 if ($onlyHosts.Count -gt 0 -and (Test-Path $manifestPath)) {
     $previous = Get-Content -Raw $manifestPath | ConvertFrom-Json
-    foreach ($r in $previous.hosts) {
-        if ($onlyHosts -notcontains $r.host) {
-            $rows.Add([ordered]@{ host = $r.host; variant = $r.variant; status = $r.status; path = $r.path; reason = $r.reason })
+    if ($previous.environment -eq $Environment) {
+        foreach ($r in $previous.hosts) {
+            if ($onlyHosts -notcontains $r.host) {
+                $rows.Add([ordered]@{ host = $r.host; variant = $r.variant; status = $r.status; path = $r.path; reason = $r.reason })
+            }
         }
+    }
+    else {
+        Write-Warning "Previous manifest is for '$($previous.environment)', not '$Environment'; its rows are discarded."
     }
 }
 
@@ -149,7 +155,12 @@ foreach ($id in $expected) {
     if (-not $results.ContainsKey($hostName)) {
         $spec = $HostBuilds[$hostName]
         # Shared-build hosts publish once into the directory of the first variant built.
-        $results[$hostName] = Invoke-HostBuild $hostName $spec (Join-Path $hostsDir "$hostName/$variant")
+        try {
+            $results[$hostName] = Invoke-HostBuild $hostName $spec (Join-Path $hostsDir "$hostName/$variant")
+        }
+        catch {
+            $results[$hostName] = @{ Status = 'failed'; Path = $null; Reason = "build threw: $($_.Exception.Message)" }
+        }
     }
     $res = $results[$hostName]
     if ($res.Status -ne 'built') { $buildFailed = $true; Write-Warning "$id : $($res.Reason)" }

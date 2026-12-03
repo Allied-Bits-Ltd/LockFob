@@ -53,6 +53,7 @@ internal static class HostCatalog
         new("Console", "servergc", null, null, Common("Console.ParallelContention"), NoExtraCheck, LauncherKind.Process),
         new("Console", "restricted-pool", null, null, Common("Console.ParallelContention"), NoExtraCheck, LauncherKind.Process),
         new("Aot", "default", null, null, Common(), AotCheck, LauncherKind.Process),
+        new("Worker", "default", null, null, Common("Worker.ContendingServices", "Worker.ShutdownCancelsWaits"), NoExtraCheck, LauncherKind.Process),
     ];
 
     public static IReadOnlyList<HostEntry> All => s_all;
