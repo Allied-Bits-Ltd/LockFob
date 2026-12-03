@@ -19,8 +19,7 @@ public static class UiScenarios
     public const string BackgroundReleaseResumesOnUiName = "Ui.BackgroundReleaseResumesOnUi";
     public const string HoldAcrossUiAwaitsName = "Ui.HoldAcrossUiAwaits";
 
-    private const int TimerWaiters = 200;
-    private const int TimerHolderRounds = 200;
+    private const int TimerRounds = 200;
     private const int BackgroundIterations = 20;
     private static readonly TimeSpan TimerInterval = TimeSpan.FromMilliseconds(10);
 
@@ -34,76 +33,87 @@ public static class UiScenarios
         ];
 
     /// <summary>
-    /// A UI timer counts ticks while <see cref="TimerWaiters"/> waiters queue on the UI thread for an AsyncLock that a
-    /// thread-pool task holds and releases <see cref="TimerHolderRounds"/> times. Only ticks that arrive while the
-    /// run is active and UI waiters are still outstanding are counted. The holder's first hold lasts until such a
-    /// tick has been seen, so a UI thread that blocked while waiting would never tick and the scenario would hit the
-    /// runner's watchdog instead of passing; no elapsed time is measured.
+    /// <see cref="TimerRounds"/> pool-to-UI hand-offs of one AsyncLock with a 10 ms UI timer running. The wait queue
+    /// alternates pool holder, UI waiter, pool holder, UI waiter, ...: in round i a thread-pool task issues its wait,
+    /// then the UI thread queues waiter i directly behind it. Once the pool task holds the lock and UI waiter i is
+    /// queued, the pool task arms the timer and keeps holding until the next UI tick, which can only be pumped while
+    /// UI waiter i is outstanding; then it releases from the pool, handing the lock to the UI waiter. So every round
+    /// is a pool-to-UI release preceded by a tick on the UI thread while a UI waiter was queued. A UI thread that
+    /// blocked while waiting, or was starved during release and resumption, would stop ticking and the scenario would
+    /// never finish: the orchestrator's host-process timeout then kills and fails the host (the runner's own watchdog
+    /// continues on the UI context, so it cannot fire in that case). No elapsed time is measured.
     /// </summary>
     private static async Task TimerKeepsTickingAsync(ScenarioEnvironment env, Func<TimeSpan, Action, IDisposable> startUiTimer,
         CancellationToken cancellationToken)
     {
         var l = new AsyncLock();
         int inside = 0;
-        int pending = TimerWaiters;
-        bool running = false; // UI thread only
-        int ticksDuringRun = 0; // UI thread only
-        var tickedWhilePending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var holderHolds = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using CancellationTokenRegistration reg = cancellationToken.Register(() =>
-        {
-            tickedWhilePending.TrySetCanceled();
-            holderHolds.TrySetCanceled();
-        });
+        int uiOutstanding = 0;
+        int ticksWhileUiWaiting = 0; // UI thread only
+        TaskCompletionSource<bool>? armed = null; // set by the current pool holder, completed by the next UI tick
+        var pool = new Task[TimerRounds];
+        var ui = new Task[TimerRounds];
 
         using (startUiTimer(TimerInterval, OnTick))
         {
-            Task holder = Task.Run(async () =>
+            for (int i = 0; i < TimerRounds; i++)
             {
-                for (int i = 0; i < TimerHolderRounds; i++)
-                {
-                    using (await l.LockAsync())
-                    {
-                        Check.Equal(1, Interlocked.Increment(ref inside), "holders inside the lock (pool holder)");
-                        if (i == 0)
-                        {
-                            holderHolds.TrySetResult(true);
-                            await tickedWhilePending.Task;
-                        }
-                        Interlocked.Decrement(ref inside);
-                    }
-                }
-            });
+                cancellationToken.ThrowIfCancellationRequested();
+                var issued = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var uiQueued = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                pool[i] = Task.Run(() => PoolHolderAsync(issued, uiQueued));
 
-            await holderHolds.Task;
-            env.AssertContext();
-            running = true;
-            var waiters = new Task[TimerWaiters];
-            for (int i = 0; i < waiters.Length; i++)
-                waiters[i] = WaiterAsync();
+                // A pool fault before its wait was issued surfaces here at once, with its message.
+                await Task.WhenAny(issued.Task, pool[i]);
+                env.AssertContext();
+                if (pool[i].IsFaulted)
+                    await pool[i];
 
-            await Task.WhenAll(waiters);
-            env.AssertContext();
-            running = false;
-            await holder;
+                Interlocked.Increment(ref uiOutstanding);
+                ui[i] = UiWaiterAsync();
+                if (ui[i].IsFaulted)
+                    await ui[i];
+                uiQueued.TrySetResult(true);
+            }
+
+            await WhenAllSurfacingFirstFault(pool, ui);
             env.AssertContext();
         }
 
-        Check.True(ticksDuringRun > 0, "UI timer ticked while UI waiters were queued");
-        Check.Equal(0, Volatile.Read(ref pending), "UI waiters outstanding at the end");
+        Check.Equal(TimerRounds, ticksWhileUiWaiting, "UI ticks pumped while a pool holder kept a UI waiter queued");
+        Check.Equal(0, Volatile.Read(ref uiOutstanding), "UI waiters outstanding at the end");
         Check.Equal(0, Volatile.Read(ref inside), "holders inside at the end");
         CheckClean(l);
 
         void OnTick()
         {
-            if (running && Volatile.Read(ref pending) > 0)
+            if (Volatile.Read(ref uiOutstanding) == 0)
+                return;
+            TaskCompletionSource<bool>? tick = Interlocked.Exchange(ref armed, null);
+            if (tick is not null)
             {
-                ticksDuringRun++;
-                tickedWhilePending.TrySetResult(true);
+                ticksWhileUiWaiting++;
+                tick.TrySetResult(true);
             }
         }
 
-        async Task WaiterAsync()
+        async Task PoolHolderAsync(TaskCompletionSource<bool> issued, TaskCompletionSource<bool> uiQueued)
+        {
+            ValueTask<AsyncLock.Releaser> wait = l.LockAsync();
+            issued.TrySetResult(true);
+            using (await wait)
+            {
+                Check.Equal(1, Interlocked.Increment(ref inside), "holders inside the lock (pool holder)");
+                await WaitAsync(uiQueued.Task, cancellationToken);
+                var tick = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Check.True(Interlocked.CompareExchange(ref armed, tick, null) is null, "only one pool holder arms the timer");
+                await WaitAsync(tick.Task, cancellationToken);
+                Check.Equal(1, Volatile.Read(ref inside), "holders inside the lock (pool holder, after the tick)");
+                Interlocked.Decrement(ref inside);
+            } // released on the thread pool: hands the lock to the queued UI waiter
+        }
+
+        async Task UiWaiterAsync()
         {
             ValueTask<AsyncLock.Releaser> wait = l.LockAsync();
             Check.False(wait.IsCompleted, "UI waiter queued behind the pool holder");
@@ -112,9 +122,36 @@ public static class UiScenarios
                 env.AssertContext();
                 Check.Equal(1, Interlocked.Increment(ref inside), "holders inside the lock (UI waiter)");
                 Interlocked.Decrement(ref inside);
-                Interlocked.Decrement(ref pending);
+                Interlocked.Decrement(ref uiOutstanding);
             }
         }
+    }
+
+    /// <summary>Awaits every task; the first fault (in completion order) is rethrown as soon as it happens.</summary>
+    private static async Task WhenAllSurfacingFirstFault(params Task[][] groups)
+    {
+        var remaining = new List<Task>();
+        foreach (Task[] group in groups)
+            remaining.AddRange(group);
+        while (remaining.Count > 0)
+        {
+            Task done = await Task.WhenAny(remaining);
+            remaining.Remove(done);
+            await done;
+        }
+    }
+
+    /// <summary>Awaits <paramref name="task"/> (from the thread pool), or throws when the scenario is cancelled.</summary>
+    private static async Task WaitAsync(Task task, CancellationToken cancellationToken)
+    {
+        if (!task.IsCompleted)
+        {
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (cancellationToken.Register(() => cancelled.TrySetCanceled()))
+                await Task.WhenAny(task, cancelled.Task);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        await task;
     }
 
     /// <summary>The UI awaits a lock held by a thread-pool task; the release from the pool resumes the UI on the UI thread.</summary>
@@ -144,8 +181,11 @@ public static class UiScenarios
                 }
             });
 
-            await acquired.Task;
+            // A holder fault before it signalled surfaces here at once, with its message.
+            await Task.WhenAny(acquired.Task, holder);
             env.AssertContext();
+            if (holder.IsFaulted)
+                await holder;
             ValueTask<AsyncLock.Releaser> wait = l.LockAsync();
             Check.False(wait.IsCompleted, "UI waiter queued behind the pool holder");
             release.TrySetResult(true); // the holder resumes and releases on the thread pool
