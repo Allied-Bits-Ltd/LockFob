@@ -237,6 +237,10 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
             & dotnet publish $project -c $Configuration -o $outDir --nologo | Out-Host
         }
         elseif ($framework) {
+            if ($framework -like '*-maccatalyst') {
+                # One RID for this Mac (a universal build doubles the work), e.g. maccatalyst-arm64.
+                $extraArgs += @('-r', ((Get-Rid) -replace '^osx-', 'maccatalyst-'))
+            }
             Write-Host "==> $name : dotnet publish ($framework) -> $outDir"
             & dotnet publish $project -c $Configuration -f $framework -o $outDir --nologo @extraArgs | Out-Host
         }
@@ -250,6 +254,13 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
         $env:PATH = $savedPath
     }
     if ($code -ne 0) { return @{ Status = 'failed'; Path = $null; Reason = "dotnet publish exited with code $code" } }
+    if ($outputName -like '*.app' -and -not (Test-Path $output)) {
+        # A Mac Catalyst publish with CreatePackage=false leaves the .app bundle in the project's bin folder, not in -o.
+        $built = Get-ChildItem -Path (Join-Path (Split-Path $project) "bin/$Configuration/$framework") -Recurse -Directory `
+                     -Filter $outputName -ErrorAction SilentlyContinue |
+                 Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if ($built) { Copy-Item -Recurse -Force $built.FullName $output }
+    }
     if ($spec.Kind -eq 'site') {
         $config = Join-Path $outDir "bin/$($spec.Output).config"
         if (-not (Test-Path $config)) { return @{ Status = 'failed'; Path = $null; Reason = "generated site configuration not found: $config" } }
