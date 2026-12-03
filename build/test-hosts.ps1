@@ -82,6 +82,7 @@ $HostBuilds = [ordered]@{
     'ClassicAspNet' = @{ Project = 'tests/hosts/LockFob.Host.ClassicAspNet/LockFob.Host.ClassicAspNet.csproj'; Kind = 'site'
                          Output = 'LockFob.Host.ClassicAspNet.dll'; SiteFiles = @('Global.asax')
                          Prerequisite = {
+                             # Only %ProgramFiles% is searched, as by IisExpressLauncher.
                              if ($IsWindows -and (Test-Path (Join-Path $env:ProgramFiles 'IIS Express/iisexpress.exe'))) { $null }
                              else { 'IIS Express not installed' }
                          } }

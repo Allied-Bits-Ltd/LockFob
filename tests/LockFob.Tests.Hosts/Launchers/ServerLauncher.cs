@@ -19,7 +19,8 @@ namespace LockFob.Tests.Hosts.Launchers;
 /// Starting the process is the only host-specific part: a server that is not a self-hosted executable (classic
 /// ASP.NET under IIS Express) passes its own <see cref="ServerStart"/> and, when its process does not exit on
 /// <c>/shutdown</c>, <c>exitsOnShutdown: false</c>; one that only answers to a host name (IIS Express binds
-/// <c>localhost</c>) passes it as <c>loopbackHost</c>.
+/// <c>localhost</c>) passes it as <c>loopbackHost</c>; one whose manifest path is a site directory rather than an
+/// executable passes <c>siteDirectory: true</c>.
 /// </remarks>
 internal sealed class ServerLauncher : IHostLauncher
 {
@@ -43,6 +44,7 @@ internal sealed class ServerLauncher : IHostLauncher
     private readonly ServerStart _start;
     private readonly bool _exitsOnShutdown;
     private readonly string _loopbackHost;
+    private readonly bool _siteDirectory;
 
     /// <param name="timeout">Watchdog for the whole run; default 5 minutes.</param>
     /// <param name="readyTimeout">How long <c>/ready</c> is polled; default 60 s.</param>
@@ -51,9 +53,11 @@ internal sealed class ServerLauncher : IHostLauncher
     /// <param name="exitsOnShutdown">Whether the process exits by itself after <c>/shutdown</c> with the report's exit
     /// code; when false it is killed after <c>/shutdown</c> and the report's own exit code is used.</param>
     /// <param name="loopbackHost">Host name of the base URL; default <c>127.0.0.1</c>.</param>
+    /// <param name="siteDirectory">Whether the manifest path is a site directory (site launchers such as IIS Express)
+    /// instead of an executable file.</param>
     public ServerLauncher(string repoRoot, TimeSpan? timeout = null, TimeSpan? readyTimeout = null,
         IReadOnlyDictionary<string, string>? extraEnvironment = null, ServerStart? start = null, bool exitsOnShutdown = true,
-        string loopbackHost = "127.0.0.1")
+        string loopbackHost = "127.0.0.1", bool siteDirectory = false)
     {
         _repoRoot = repoRoot;
         _timeout = timeout ?? DefaultTimeout;
@@ -62,6 +66,7 @@ internal sealed class ServerLauncher : IHostLauncher
         _start = start ?? SelfHostedStart;
         _exitsOnShutdown = exitsOnShutdown;
         _loopbackHost = loopbackHost;
+        _siteDirectory = siteDirectory;
     }
 
     /// <summary>Process id of the most recent run (for self-tests).</summary>
@@ -126,8 +131,8 @@ internal sealed class ServerLauncher : IHostLauncher
         if (string.IsNullOrEmpty(built.Path))
             return new HostRun(null, -1, "", $"{id} has no path in the manifest");
         string path = Path.GetFullPath(Path.IsPathRooted(built.Path) ? built.Path : Path.Combine(_repoRoot, built.Path));
-        if (!File.Exists(path) && !Directory.Exists(path))
-            return new HostRun(null, -1, "", $"{id} executable not found: {path}");
+        if (_siteDirectory ? !Directory.Exists(path) : !File.Exists(path))
+            return new HostRun(null, -1, "", $"{id} {(_siteDirectory ? "site directory" : "executable")} not found: {path}");
 
         using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
         watchdog.CancelAfter(_timeout);

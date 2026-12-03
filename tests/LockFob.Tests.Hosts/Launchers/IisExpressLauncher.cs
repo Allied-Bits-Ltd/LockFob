@@ -15,6 +15,8 @@ namespace LockFob.Tests.Hosts.Launchers;
 internal sealed class IisExpressLauncher(string repoRoot, TimeSpan? timeout = null) : IHostLauncher
 {
     /// <summary>The IIS Express executable of the machine (it may not exist).</summary>
+    /// <remarks>Only <c>%ProgramFiles%</c> is searched (the default location of the 64-bit IIS Express); the
+    /// prerequisite check in build/test-hosts.ps1 looks at the same path.</remarks>
     public static string Executable =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "IIS Express", "iisexpress.exe");
 
@@ -23,7 +25,8 @@ internal sealed class IisExpressLauncher(string repoRoot, TimeSpan? timeout = nu
         string exe = Executable;
         if (!File.Exists(exe))
             return Task.FromResult(new HostRun(null, -1, "", $"{entry.Id}: IIS Express not installed ({exe} not found)"));
-        var server = new ServerLauncher(repoRoot, timeout, start: Start, exitsOnShutdown: false, loopbackHost: "localhost");
+        var server = new ServerLauncher(repoRoot, timeout, start: Start, exitsOnShutdown: false, loopbackHost: "localhost",
+            siteDirectory: true);
         return server.RunAsync(entry, built, ct);
     }
 
