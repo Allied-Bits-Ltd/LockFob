@@ -16,18 +16,27 @@
   -Target local runs the same steps on this machine, in place (working tree, not git archive).
   -SelfTest runs a passing and a deliberately failing step locally; it must exit 1.
   Coyote needs a .NET 8 runtime; if the host has none it is recorded as "not run (no .NET 8 runtime)".
+  -Hosts runs the host-application tests instead of the steps above: `pwsh build/test-hosts.ps1 -KeepResults` on the
+  host (PowerShell 7 must be installed there), then fetches artifacts/hosts/manifest.json and artifacts/hosts-results/
+  (test results, diagnostic logs, each host's report JSON) back to artifacts/remote/<label>/, together with the log.
+  -Label names that folder (default: the host name with unsafe characters replaced).
 .EXAMPLE
   pwsh build/test-remote.ps1 -Host user@host -StressSeconds 300
+.EXAMPLE
+  pwsh build/test-remote.ps1 -Host user@host -Hosts -Label linux-x64
 #>
 [CmdletBinding()]
 param(
     [Alias('Host')][ValidatePattern('^[A-Za-z0-9_.@:\[\]][A-Za-z0-9_.@:\[\]-]*$')][string]$Target,
     [int]$StressSeconds = 300,
     [switch]$CopyLocalKey,
+    [switch]$Hosts,
+    [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Label,
     [switch]$SelfTest
 )
 $ErrorActionPreference = 'Stop'
 if (-not $SelfTest -and -not $Target) { throw "-Host is required (or use -SelfTest)." }
+if ($Hosts -and ($SelfTest -or $Target -eq 'local')) { throw "-Hosts runs on an ssh host; locally run build/test-hosts.ps1." }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $sshOpts = @('-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30')
@@ -38,6 +47,9 @@ $steps = @(
     @{ Name = 'coyote'; Cmd = 'dotnet test --project tests/LockFob.Coyote -c Release' },
     @{ Name = 'stress'; Cmd = "dotnet run -c Release --project tests/LockFob.Stress -- --scenario all --seconds $StressSeconds" }
 )
+if ($Hosts) {
+    $steps = @(@{ Name = 'hosts'; Cmd = 'pwsh -NoProfile -File build/test-hosts.ps1 -KeepResults' })
+}
 if ($SelfTest) {
     $Target = 'local'
     $steps = @(
@@ -46,8 +58,8 @@ if ($SelfTest) {
     )
 }
 # -SelfTest logs go to their own folder so they never overwrite the logs of a real local run.
-$logName = if ($SelfTest) { 'selftest' } else { $Target -replace '[^A-Za-z0-9_.-]', '_' }
-$logDir = Join-Path $root "artifacts/platform-runs/$logName"
+$logName = if ($SelfTest) { 'selftest' } elseif ($Label) { $Label } else { $Target -replace '[^A-Za-z0-9_.-]', '_' }
+$logDir = Join-Path $root "artifacts/$(if ($Hosts) { 'remote' } else { 'platform-runs' })/$logName"
 New-Item -ItemType Directory -Force $logDir | Out-Null
 
 $results = [ordered]@{}   # step -> 'exit=N' | 'not run (...)' | 'no result ...'
@@ -101,6 +113,10 @@ try {
         ssh @sshOpts $Target 'command -v pwsh >/dev/null 2>&1'
         if ($LASTEXITCODE -ne 0) { $keyMode = 'throwaway' }
     }
+    if ($Hosts) {
+        ssh @sshOpts $Target 'command -v pwsh >/dev/null 2>&1'
+        if ($LASTEXITCODE -ne 0) { throw "pwsh (PowerShell 7) not found on $Target; -Hosts runs build/test-hosts.ps1 there." }
+    }
     Write-Host "== strong-name key mode: $keyMode"
     # Relative names below: GNU tar and scp read "D:\..." as host:path.
     Push-Location $tmp
@@ -139,6 +155,10 @@ echo "== dotnet --list-sdks"; dotnet --list-sdks
 echo "== dotnet --list-runtimes"; dotnet --list-runtimes
 fail=0
 run() { name=$1; shift; echo "== step $name: $*"; "$@" > "$name.log" 2>&1; rc=$?; tail -n 15 "$name.log"; echo "RESULT $name exit=$rc"; [ $rc -eq 0 ] || fail=1; }
+__STEPS__
+exit $fail
+'@
+    $standardSteps = @'
 run tests  dotnet test --project tests/LockFob.Tests -c Release
 run hooks  dotnet test --project tests/LockFob.Tests.Hooks -c Release
 if dotnet --list-runtimes | grep -q 'Microsoft.NETCore.App 8\.'; then
@@ -147,8 +167,13 @@ else
   echo "RESULT coyote not run (no .NET 8 runtime)"
 fi
 run stress dotnet run -c Release --project tests/LockFob.Stress -- --scenario all --seconds __SECS__
-exit $fail
 '@
+    # Host-application tests; the manifest and results are packed for the fetch below whatever the outcome.
+    $hostSteps = @'
+run hosts pwsh -NoProfile -File build/test-hosts.ps1 -KeepResults
+tar -cf hosts-results.tar artifacts/hosts/manifest.json artifacts/hosts-results 2>/dev/null || true
+'@
+    $remote = $remote.Replace('__STEPS__', $(if ($Hosts) { $hostSteps } else { $standardSteps }))
     $remote = $remote.Replace('__RDIR__', $rdir).Replace('__SECS__', "$StressSeconds") -replace "`r", ''
     $summaryFile = Join-Path $logDir 'summary.txt'
     $remote | ssh @sshOpts $Target 'bash -s' 2>&1 | Tee-Object $summaryFile
@@ -156,7 +181,8 @@ exit $fail
     if ($sshRc -ne 0) { $failed = $true; $results['ssh'] = "exit=$sshRc" }
 
     $text = Get-Content $summaryFile -Raw
-    foreach ($n in 'tests', 'hooks', 'coyote', 'stress') {
+    $stepNames = @($steps | ForEach-Object { $_.Name })
+    foreach ($n in $stepNames) {
         if ($text -match "(?m)^RESULT $n exit=(\d+)") {
             $results[$n] = "exit=$($Matches[1])"
             if ([int]$Matches[1] -ne 0) { $failed = $true }
@@ -170,8 +196,22 @@ exit $fail
 
     # Pull full logs back (best effort); the exit status comes from the RESULT lines above.
     Push-Location $logDir
-    foreach ($f in 'tests', 'hooks', 'coyote', 'stress') { scp @sshOpts -q "${Target}:$rdir/$f.log" "$f.log" 2>$null }
+    foreach ($f in $stepNames) { scp @sshOpts -q "${Target}:$rdir/$f.log" "$f.log" 2>$null }
     scp @sshOpts -q "${Target}:$rdir/dotnet-info.txt" 'dotnet-info.txt' 2>$null
+    if ($Hosts) {
+        # Replace any results of an earlier run, so the folder holds exactly this run's manifest and reports.
+        Remove-Item -Recurse -Force 'artifacts' -ErrorAction SilentlyContinue
+        scp @sshOpts -q "${Target}:$rdir/hosts-results.tar" 'hosts-results.tar' 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            tar -xf hosts-results.tar
+            Remove-Item -Force hosts-results.tar
+        }
+        if (-not (Test-Path 'artifacts/hosts/manifest.json')) {
+            Write-Warning "No host manifest was fetched from $Target."
+            $results['manifest'] = 'not fetched'
+            $failed = $true
+        }
+    }
     Pop-Location
 } catch {
     Write-Host "ERROR: $($_.Exception.Message)"

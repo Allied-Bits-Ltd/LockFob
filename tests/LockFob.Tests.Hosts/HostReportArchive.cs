@@ -5,8 +5,9 @@ namespace LockFob.Tests.Hosts;
 
 /// <summary>
 /// Keeps a copy of each host's raw report JSON under <c>artifacts/hosts-results/reports/&lt;Host&gt;-&lt;variant&gt;.json</c>
-/// (git-ignored) when running under CI, so the workflow can upload it: launchers read reports from temporary files
-/// that they delete. A failure to save is never a test failure.
+/// (git-ignored) when running under CI, or when <c>LOCKFOB_KEEP_HOST_REPORTS=1</c> (set by <c>build/test-hosts.ps1 -KeepResults</c>,
+/// which <c>build/test-remote.ps1 -Hosts</c> uses), so the reports can be uploaded or fetched: launchers read reports from
+/// temporary files that they delete. A failure to save is never a test failure.
 /// </summary>
 internal static class HostReportArchive
 {
@@ -33,7 +34,8 @@ internal static class HostReportArchive
     {
         if (!s_matrixRun.Value)
             return;
-        if (!string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.Ordinal))
+        if (!string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.Ordinal)
+            && !string.Equals(Environment.GetEnvironmentVariable("LOCKFOB_KEEP_HOST_REPORTS"), "1", StringComparison.Ordinal))
             return;
         try
         {

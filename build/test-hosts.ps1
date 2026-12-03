@@ -13,6 +13,8 @@
   Exits non-zero if any build failed or the tests failed.
   -Environment defaults from the OS (local-windows|local-linux|local-macos); ci-* when $env:CI is 'true'.
   -Only builds just the named hosts; manifest rows of other hosts are kept from the previous manifest.
+  -KeepResults writes the test results, diagnostic logs and each host's raw report JSON to artifacts/hosts-results/
+  (always on when $env:CI is 'true'); build/test-remote.ps1 -Hosts uses it to fetch the results back.
 .EXAMPLE
   pwsh build/test-hosts.ps1
   pwsh build/test-hosts.ps1 -Only Console -NoTest
@@ -23,6 +25,7 @@ param(
     [string]$Environment,
     [string]$Configuration = 'Release',
     [switch]$NoTest,
+    [switch]$KeepResults,
     [string[]]$Only
 )
 Set-StrictMode -Version Latest
@@ -262,13 +265,20 @@ foreach ($r in $rows) { Write-Host ("  {0,-28} {1,-8} {2}" -f "$($r.host)/$($r.v
 $testFailed = $false
 if (-not $NoTest) {
     Write-Host "==> dotnet test --project tests/LockFob.Tests.Hosts -c $Configuration"
-    # On CI the test results and diagnostic logs go to artifacts/hosts-results for the workflow to upload.
-    $testArgs = if ($env:CI -eq 'true') {
-        $results = Join-Path $root 'artifacts/hosts-results'
-        @('--results-directory', $results, '--diagnostic', '--diagnostic-output-directory', $results)
+    # On CI (or with -KeepResults) the test results, diagnostic logs and host reports go to artifacts/hosts-results for
+    # the workflow to upload or build/test-remote.ps1 -Hosts to fetch.
+    $keep = $KeepResults -or $env:CI -eq 'true'
+    $testArgs = if ($keep) {
+        $resultsDir = Join-Path $root 'artifacts/hosts-results'
+        @('--results-directory', $resultsDir, '--diagnostic', '--diagnostic-output-directory', $resultsDir)
     } else { @() }
-    & dotnet test --project (Join-Path $root 'tests/LockFob.Tests.Hosts') -c $Configuration @testArgs
-    $testFailed = $LASTEXITCODE -ne 0
+    $savedKeep = $env:LOCKFOB_KEEP_HOST_REPORTS
+    if ($keep) { $env:LOCKFOB_KEEP_HOST_REPORTS = '1' }
+    try {
+        & dotnet test --project (Join-Path $root 'tests/LockFob.Tests.Hosts') -c $Configuration @testArgs
+        $testFailed = $LASTEXITCODE -ne 0
+    }
+    finally { $env:LOCKFOB_KEEP_HOST_REPORTS = $savedKeep }
 }
 
 if ($buildFailed) { Write-Host 'FAILED: one or more host builds failed.' -ForegroundColor Red }
