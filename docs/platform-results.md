@@ -6,6 +6,11 @@ Results of `build/test-remote.ps1` (and, for Windows, the same steps run in plac
 `dotnet test --project <dir> -c Release`. These runs show that the suites passed on these hosts on this date; they are
 not a claim about any other platform, runtime version or load.
 
+The three remote hosts ran the `git archive HEAD` of `2e8a5bb` (exactly the committed tree). The Windows run used
+the working tree in place, not an archive; at that time the tree was at `2e8a5bb` with no uncommitted changes other
+than the `dotnet test --project` wording edit in `docs/testing.md` and the then-untracked `build/test-remote.ps1`
+(no library or test sources differed from `2e8a5bb`).
+
 "Max stall" is the longest time any stress operation went without progress, as measured by the runner's watchdog
 (stall limit 20 s); `<0.1s` is the runner's resolution floor. "Violations" are oracle violations reported by the
 stress scenarios (mutual-exclusion, ownership, quiescence checks); "environmental stalls" are watchdog stalls the
@@ -17,6 +22,17 @@ runner attributes to the host rather than to the library.
 | `user@linux-x64-host` | Ubuntu 26.04.1 LTS, Linux 7.0.0, x64 | 10.0.115 | .NET 10.0.15 | 6 |
 | `user@linux-arm64-host` | Ubuntu 25.10, Linux 6.17.0, arm64 | 10.0.109 | .NET 10.0.9 | 2 |
 | `macos-arm64-host` | macOS 15.7.7 (Darwin 24.6.0), arm64 | 10.0.103 | .NET 10.0.3 (also has .NET 8.0.4, used by Coyote) | 8 |
+
+SDK versions as reported by `dotnet --version` / `dotnet --list-sdks` on each host:
+
+| Host | `dotnet --version` | `dotnet --list-sdks` |
+| --- | --- | --- |
+| Local | 10.0.404 | 6.0.313, 8.0.102, 10.0.404, 11.0.100 |
+| `user@linux-x64-host` | 10.0.115 | 10.0.115 |
+| `user@linux-arm64-host` | 10.0.109 | 10.0.109 |
+| `macos-arm64-host` | 10.0.103 | 6.0.300, 8.0.204, 9.0.203, 10.0.103 |
+
+`global.json` pins SDK 10.0.100 with `rollForward: latestFeature`, so each reported 10.0.x SDK was selected.
 
 ## Test results
 
