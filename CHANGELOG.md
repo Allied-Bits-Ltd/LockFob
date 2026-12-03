@@ -27,7 +27,7 @@ First release of `AlliedBits.LockFob`, targeting `net10.0` and `netstandard2.0`.
 - Documentation: `docs/semantics.md`, `docs/testing.md`, `docs/building.md`, `benchmarks/README.md`.
 - Strong-named assemblies; Native AOT smoke application with no trim or AOT warnings.
 - Host-application tests: the shared scenarios run inside real console, Native AOT, worker, ASP.NET Core, Blazor
-  WebAssembly, WinForms, WPF, classic ASP.NET and MAUI (Windows so far) applications (`build/test-hosts.ps1`,
+  WebAssembly, WinForms, WPF, classic ASP.NET and MAUI (Windows and Mac Catalyst) applications (`build/test-hosts.ps1`,
   `tests/LockFob.Tests.Hosts`), locally, on ssh hosts (`build/test-remote.ps1 -Hosts`) and in CI on Windows,
   Linux and macOS (Mac Catalyst is skipped on CI until the hosted runner has a new enough Xcode). Results are in
   `docs/platform-results.md`.

@@ -106,18 +106,20 @@ that machine for the reason given; it is not a library failure.
 | Wpf/net481 | pass (17) | n/a | n/a | n/a |
 | ClassicAspNet/net481 | pass (17) | n/a | n/a | n/a |
 | Maui/windows | pass (17) | n/a | n/a | n/a |
-| Maui/maccatalyst | n/a | n/a | n/a | fail (env) ¹ |
-| Orchestrator total (`LockFob.Tests.Hosts`) | 303: 285 passed, 18 skipped, 0 failed | 303: 177 passed, 126 skipped, 0 failed | 303: 177 passed, 126 skipped, 0 failed | 303: 177 passed, 108 skipped, 18 failed |
+| Maui/maccatalyst | n/a | n/a | n/a | pass (17) ¹ |
+| Orchestrator total (`LockFob.Tests.Hosts`) | 303: 285 passed, 18 skipped, 0 failed | 303: 177 passed, 126 skipped, 0 failed | 303: 177 passed, 126 skipped, 0 failed | 304: 196 passed, 108 skipped, 0 failed ¹ |
 
 "n/a": the variant is not expected on that OS, so its rows are skipped ("runs only on Windows/macOS"). The totals
 include the orchestrator's 63 self-tests. The 18 failed rows on macOS all come from the `Maui/maccatalyst` build
 (one row per catalog scenario plus the environment row). The Native AOT reports show `dynamicCode` false on all
 four machines.
 
-1. macOS arm64 host: `dotnet publish -f net10.0-maccatalyst` fails: "This version of .NET for MacCatalyst
-   (27.2.10000) requires Xcode 27.2. The current version of Xcode is 26.0." The Mac Catalyst app was therefore not
-   launched. (An earlier probe build at `2ec2f8f`, with the Xcode check turned off and not committed, also failed:
-   the UIKit bindings reference types that are not in the Mac Catalyst 26.0 SDK, `MT4162`.)
+1. macOS arm64 host, rerun on 2026-12-03 at commit `39317d6`: the host has Xcode 27.2 installed alongside 26.0 (which
+   `xcode-select` still points at); `build/test-hosts.ps1` now builds with the newest installed Xcode. Mac Catalyst
+   needed the UIKit scene lifecycle (`UIApplicationSceneManifest`, error `MT7199` with the 27 SDK) and the script now
+   collects the `.app` bundle from the project's `bin` folder. The app then launched through `open`, reported
+   `UIKit.UIKitSynchronizationContext`, and passed all 17 scenarios. The 0e70c1a run had failed here on the Xcode
+   26.0 requirement; that run's macOS total was 303: 177 passed, 108 skipped, 18 failed.
 
 SDKs: Windows and both Linux hosts 10.0.115, macOS 10.0.404. Runtimes: every machine ran .NET 10.0.15. BlazorWasm
 ran the .NET 10.0.15 WebAssembly runtime, single-threaded, on every machine. The `net481` hosts ran .NET Framework
@@ -130,13 +132,12 @@ ILCompiler package flagged by `NU1903` on macOS), and Maui/maccatalyst failed on
 
 ### Host-application tests not run
 
-- Maui/maccatalyst on any machine. As a result, the macOS app launcher, the `UIKit.UIKitSynchronizationContext`
-  context type in the catalog, the macOS kill path for a hung app (`lsappinfo`, then `pkill`) and the Mac Catalyst
-  behaviour on an unhandled exception have not been run on a real machine.
+- The macOS kill path for a hung Mac Catalyst app (`lsappinfo`, then `pkill`) and the Mac Catalyst behaviour on an
+  unhandled exception: the app ran and exited normally, so neither path was exercised.
 - On CI (GitHub-hosted runners, first runs on PR #1, 2026-12-03): `hosts-windows` built every Windows variant,
   including classic ASP.NET (the runner has IIS Express), and passed 285 rows with 18 skipped (the macOS-only rows).
   `hosts-linux` passed once Chromium-family browsers run without their sandbox on Linux CI (the runner's Edge sandbox
   helper is not set up). On `hosts-macos` every row except Maui/maccatalyst passed; Maui/maccatalyst cannot be built
   there (newest Xcode on `macos-latest` is 26.6, the workload requires 27.2) and is allow-listed for `ci-macos` while
-  that holds, so whether the runner provides the GUI session `open` needs is still unverified.
+  that holds, so Mac Catalyst has run only on the macOS arm64 host, not on CI.
 - Android and iOS hosts: deferred, not part of this version.
