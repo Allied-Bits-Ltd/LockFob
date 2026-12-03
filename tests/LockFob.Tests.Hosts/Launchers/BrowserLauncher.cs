@@ -300,6 +300,13 @@ internal sealed class BrowserLauncher : IHostLauncher
             psi.ArgumentList.Add("--user-data-dir=" + profile);
             psi.ArgumentList.Add("--no-first-run");
             psi.ArgumentList.Add("--no-default-browser-check");
+            if (OperatingSystem.IsLinux() && Environment.UserName == "root")
+            {
+                // Chromium refuses to run as root with its sandbox (containers, CI images), and containers often have
+                // a /dev/shm too small for it.
+                psi.ArgumentList.Add("--no-sandbox");
+                psi.ArgumentList.Add("--disable-dev-shm-usage");
+            }
             // Page console messages go to stderr, i.e. into the output tail of a failure.
             psi.ArgumentList.Add("--enable-logging=stderr");
             psi.ArgumentList.Add("--v=0");

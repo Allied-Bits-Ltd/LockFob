@@ -44,12 +44,18 @@ public partial class Run
             }
             else
             {
-                // Every await of a scenario must resume on the context the page started on (none, or the renderer's).
+                // Every await of a scenario must resume on the context the page started on (none, or the renderer's),
+                // and on the same managed thread: the runtime is single-threaded, which is measured, not assumed.
                 SynchronizationContext? entry = SynchronizationContext.Current;
+                int entryThread = Environment.CurrentManagedThreadId;
                 var env = new ScenarioEnvironment(
-                    () => Check.True(ReferenceEquals(SynchronizationContext.Current, entry),
-                        "SynchronizationContext.Current is the context captured on entry (" + Describe(entry) + "), not "
-                        + Describe(SynchronizationContext.Current)),
+                    () =>
+                    {
+                        Check.True(ReferenceEquals(SynchronizationContext.Current, entry),
+                            "SynchronizationContext.Current is the context captured on entry (" + Describe(entry) + "), not "
+                            + Describe(SynchronizationContext.Current));
+                        Check.Equal(entryThread, Environment.CurrentManagedThreadId, "managed thread id (the page's thread)");
+                    },
                     isSingleThreaded: true,
                     canBlockThreads: false);
                 report = await ScenarioRunner.RunAsync(HostName, variant, env, CommonScenarios.All);
@@ -62,11 +68,38 @@ public partial class Run
             report = HarnessFailure(variant, ex.ToString());
         }
 
-        string json = HostReportWriter.ToJson(report);
-        Status = report.HarnessError is not null ? "harness error" : report.ExitCode == 0 ? "passed" : "failed";
-        ResultText = json;
+        try
+        {
+            string json = HostReportWriter.ToJson(report);
+            Status = report.HarnessError is not null ? "harness error" : report.ExitCode == 0 ? "passed" : "failed";
+            ResultText = json;
+            StateHasChanged();
+            await PostAsync(json);
+        }
+#pragma warning disable CA1031 // Whatever broke the reporting, the orchestrator must get a harness error, not a timeout.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Status = "harness error";
+            try
+            {
+                string json = HostReportWriter.ToJson(HarnessFailure(variant, "reporting the results failed: " + ex));
+                ResultText = json;
+                await PostAsync(json);
+            }
+#pragma warning disable CA1031 // Nothing left to report to; the page shows why.
+            catch (Exception inner)
+#pragma warning restore CA1031
+            {
+                Status += "; no report could be posted: " + inner.Message;
+            }
+        }
         StateHasChanged();
+    }
 
+    /// <summary>POSTs the report to <c>/report</c>; a failed or timed-out request is shown in the page.</summary>
+    private async Task PostAsync(string json)
+    {
         try
         {
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
@@ -75,11 +108,10 @@ public partial class Run
                 ? "; report posted"
                 : "; POST /report answered " + ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             Status += "; POST /report failed: " + ex.Message;
         }
-        StateHasChanged();
     }
 
     private static string Describe(SynchronizationContext? context) =>

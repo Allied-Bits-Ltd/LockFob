@@ -72,7 +72,13 @@ public static class UiScenarios
                 Interlocked.Increment(ref uiOutstanding);
                 ui[i] = UiWaiterAsync();
                 if (ui[i].IsFaulted)
+                {
+                    // UI waiter i finds the lock free only when pool holder i gave it up early, i.e. faulted after
+                    // acquiring (say, in its exclusion check): that fault is the root cause, so it surfaces first.
+                    await WaitAsync(pool[i], cancellationToken);
+                    env.AssertContext();
                     await ui[i];
+                }
                 uiQueued.TrySetResult(true);
             }
 
@@ -141,7 +147,7 @@ public static class UiScenarios
         }
     }
 
-    /// <summary>Awaits <paramref name="task"/> (from the thread pool), or throws when the scenario is cancelled.</summary>
+    /// <summary>Awaits <paramref name="task"/> (rethrowing its fault), or throws when the scenario is cancelled.</summary>
     private static async Task WaitAsync(Task task, CancellationToken cancellationToken)
     {
         if (!task.IsCompleted)
