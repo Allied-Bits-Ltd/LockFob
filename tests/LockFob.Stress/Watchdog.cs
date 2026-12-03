@@ -20,6 +20,8 @@ internal sealed class Watchdog : IDisposable
 
     private static readonly TimeSpan s_sample = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan s_heartbeat = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan s_grantCheck = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan s_confirmDelay = TimeSpan.FromMilliseconds(500);
 
     private readonly IReadOnlyList<Scenario> _scenarios;
     private readonly TimeSpan _stallLimit;
@@ -85,6 +87,7 @@ internal sealed class Watchdog : IDisposable
         var lastChange = new TimeSpan[_scenarios.Count];
         var alarmed = new bool[_scenarios.Count];
         var nextHeartbeat = s_heartbeat;
+        var nextGrantCheck = s_grantCheck;
 
         while (!_stop.Wait(s_sample))
         {
@@ -114,6 +117,20 @@ internal sealed class Watchdog : IDisposable
                 }
             }
 
+            // Progress alone cannot reveal a lost wake-up while other waiters keep being abandoned (abandons count as
+            // progress), so sample the grant predicate of every primitive about once per second regardless.
+            if (now >= nextGrantCheck)
+            {
+                nextGrantCheck = now + s_grantCheck;
+                foreach (var s in _scenarios)
+                {
+                    if (!s.Finished && AnyGrantable(s))
+                    {
+                        ConfirmAndExit(s, "grant-predicate sample");
+                    }
+                }
+            }
+
             if (now >= nextHeartbeat)
             {
                 nextHeartbeat += s_heartbeat;
@@ -131,6 +148,30 @@ internal sealed class Watchdog : IDisposable
         }
     }
 
+    /// <summary>
+    /// Grants are made atomically under each primitive's lock, so a grantable-but-ungranted waiter should never be
+    /// observable. Confirms with a fresh snapshot <see cref="s_confirmDelay"/> later; if it persists, prints the
+    /// dumps and exits with <see cref="DeadlockExitCode"/>. Returns (does nothing) if the second snapshot is clean.
+    /// </summary>
+    public static void ConfirmAndExit(Scenario s, string trigger)
+    {
+        Thread.Sleep(s_confirmDelay);
+        if (!AnyGrantable(s))
+        {
+            Console.WriteLine($"WATCHDOG: '{s.Name}' showed a grantable waiter ({trigger}) that was gone 500 ms later; not a deadlock.");
+            return;
+        }
+
+        lock (Console.Out)
+        {
+            Console.WriteLine(
+                $"WATCHDOG: DEADLOCK in '{s.Name}' ({trigger}) - a waiter that should have been granted was not (confirmed by a second dump 500 ms later):");
+            _ = PrintDumps(s);
+            Console.Out.Flush();
+            Environment.Exit(DeadlockExitCode);
+        }
+    }
+
     private void Alarm(Scenario s, TimeSpan gap)
     {
         lock (Console.Out)
@@ -138,19 +179,9 @@ internal sealed class Watchdog : IDisposable
             Console.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
                 $"WATCHDOG: scenario '{s.Name}' made no progress for {gap.TotalSeconds:F1} s"));
-            bool grantable = PrintDumps(s);
-            if (grantable)
+            if (PrintDumps(s))
             {
-                // Grants are made atomically under each primitive's lock, so this state should never be observable;
-                // confirm with a fresh snapshot before calling it a deadlock.
-                Thread.Sleep(500);
-                if (AnyGrantable(s))
-                {
-                    Console.WriteLine("WATCHDOG: DEADLOCK - a waiter that should have been granted was not (confirmed by a second dump).");
-                    _ = PrintDumps(s);
-                    Console.Out.Flush();
-                    Environment.Exit(DeadlockExitCode);
-                }
+                ConfirmAndExit(s, "no-progress alarm");
             }
 
             _ = Interlocked.Increment(ref _environmentalStalls);

@@ -157,34 +157,64 @@ internal sealed class SingleThreadSynchronizationContext : SynchronizationContex
 }
 
 /// <summary>
-/// Thread-pool starvation (<c>--starve</c>): min threads 2/2, plus blocking work items that keep re-queuing
-/// themselves so pool threads are continuously occupied by sleeps.
+/// Thread-pool starvation (<c>--starve</c>): min threads 2/2, plus blocking work items (sleeps that re-queue
+/// themselves). A dedicated thread tops the number of blocking items up as the pool grows (target: all pool threads
+/// but one, capped), so the pool's thread injection never catches up and the starvation does not fade.
 /// </summary>
 internal sealed class Starver : IDisposable
 {
+    private const int MaxItems = 512;
     private readonly CancellationTokenSource _stop = new();
+    private readonly Thread _topUp;
+    private int _items;
     private int _blocked;
 
     public Starver()
     {
-        _ = ThreadPool.SetMinThreads(2, 2);
-        int target = Environment.ProcessorCount + 2;
-        for (int i = 0; i < target; i++)
-        {
-            Queue();
-        }
+        MinThreadsSet = ThreadPool.SetMinThreads(2, 2);
+        _topUp = new Thread(TopUp) { IsBackground = true, Name = "stress-starver" };
+        _topUp.Start();
     }
 
+    /// <summary>Whether <see cref="ThreadPool.SetMinThreads"/> accepted 2/2.</summary>
+    public bool MinThreadsSet { get; }
+
+    /// <summary>Blocking items currently sleeping on a pool thread.</summary>
     public int Blocked => Volatile.Read(ref _blocked);
 
-    public void Dispose() => _stop.Cancel();
+    /// <summary>Blocking items alive (queued or sleeping).</summary>
+    public int Items => Volatile.Read(ref _items);
 
-    private void Queue() => ThreadPool.QueueUserWorkItem(_ => Block());
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _ = _topUp.Join(TimeSpan.FromSeconds(5));
+    }
+
+    private static int Target() =>
+        Math.Min(MaxItems, Math.Max(Environment.ProcessorCount + 2, ThreadPool.ThreadCount - 1));
+
+    private void TopUp()
+    {
+        do
+        {
+            int target = Target();
+            while (Volatile.Read(ref _items) < target)
+            {
+                _ = Interlocked.Increment(ref _items);
+                Queue();
+            }
+        }
+        while (!_stop.Token.WaitHandle.WaitOne(250));
+    }
+
+    private void Queue() => _ = ThreadPool.QueueUserWorkItem(_ => Block());
 
     private void Block()
     {
         if (_stop.IsCancellationRequested)
         {
+            _ = Interlocked.Decrement(ref _items);
             return;
         }
 

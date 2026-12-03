@@ -78,6 +78,12 @@ Console.WriteLine(
     $"stall-limit={stallSeconds}s cpus={Environment.ProcessorCount} runtime={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}");
 
 using var starver = starve ? new Starver() : null;
+if (starver is not null)
+{
+    ThreadPool.GetMinThreads(out int minWorker, out int minIo);
+    Console.WriteLine($"starve: SetMinThreads(2,2) {(starver.MinThreadsSet ? "succeeded" : "FAILED")}; min threads now {minWorker}/{minIo}");
+}
+
 using var stop = new CancellationTokenSource();
 var clock = Stopwatch.StartNew();
 int exitCode = 0;
@@ -86,7 +92,7 @@ int environmentalStalls;
 using (var watchdog = new Watchdog(
     scenarios,
     TimeSpan.FromSeconds(stallSeconds),
-    () => starver is null ? string.Empty : $"blocked-pool-items={starver.Blocked} pool-threads={ThreadPool.ThreadCount}"))
+    () => starver is null ? string.Empty : $"starver-items={starver.Items} blocked={starver.Blocked} pool-threads={ThreadPool.ThreadCount} pending-work={ThreadPool.PendingWorkItemCount}"))
 {
     var runs = scenarios.Select(s => s.RunAsync(stop.Token)).ToArray();
     var all = Task.WhenAll(runs);
@@ -98,14 +104,17 @@ using (var watchdog = new Watchdog(
     if (await Task.WhenAny(all, Task.Delay(drainLimit)) != all)
     {
         Console.WriteLine($"Workers did not finish within {drainLimit.TotalSeconds:F0} s of the stop request.");
-        bool grantable = false;
         foreach (var s in scenarios.Where(s => !s.Finished))
         {
             Console.WriteLine($"Scenario '{s.Name}' still running:");
-            grantable |= Watchdog.PrintDumps(s);
+            if (Watchdog.PrintDumps(s))
+            {
+                // Same rule as the watchdog: exit 2 only if a second dump 500 ms later still shows it.
+                Watchdog.ConfirmAndExit(s, "drain timeout");
+            }
         }
 
-        Environment.Exit(grantable ? Watchdog.DeadlockExitCode : ExitHung);
+        Environment.Exit(ExitHung);
     }
 
     environmentalStalls = watchdog.EnvironmentalStalls;

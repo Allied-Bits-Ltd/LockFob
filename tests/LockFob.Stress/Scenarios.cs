@@ -11,6 +11,8 @@ internal abstract class Scenario
     private static readonly TimeSpan[] s_shortTimeouts =
         [TimeSpan.Zero, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(3)];
 
+    private bool _finished;
+
     protected Scenario(string name, RunContext ctx)
     {
         Name = name;
@@ -28,7 +30,7 @@ internal abstract class Scenario
     public TimeSpan MaxStall { get; set; }
 
     /// <summary>Set once every worker has finished (the watchdog stops watching the scenario).</summary>
-    public bool Finished { get; private set; }
+    public bool Finished => Volatile.Read(ref _finished);
 
     /// <summary>Code currently inside protected sections (sum of the oracles' counters).</summary>
     public abstract int Inside { get; }
@@ -70,7 +72,7 @@ internal abstract class Scenario
         }
         finally
         {
-            Finished = true;
+            Volatile.Write(ref _finished, true);
         }
     }
 
@@ -664,7 +666,7 @@ internal sealed class ReentrantTree : Scenario
 
 /// <summary>
 /// Every primitive under bursts of waiters that are cancelled together (immediately, after a delay, or by a
-/// short CancelAfter) or time out, occasionally 1000 at once.
+/// short CancelAfter) or time out, occasionally 1000 at once; about 1 in 10 waits is uncancellable.
 /// </summary>
 internal sealed class CancelStorm : Scenario
 {
@@ -737,6 +739,14 @@ internal sealed class CancelStorm : Scenario
             TimeSpan timeout = Random.Shared.Next(4) == 0
                 ? TimeSpan.FromMilliseconds(Random.Shared.Next(0, 5))
                 : Timeout.InfiniteTimeSpan;
+            if (Random.Shared.Next(10) == 0)
+            {
+                // Some waits cannot be abandoned: a lost wake-up then leaves a waiter stranded for the watchdog's
+                // grant-predicate sampler to find, instead of being silently cleared by the next cancellation.
+                ct = CancellationToken.None;
+                timeout = Timeout.InfiniteTimeSpan;
+            }
+
             switch (Random.Shared.Next(5))
             {
                 case 0:

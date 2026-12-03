@@ -4,6 +4,8 @@
 // Waits here are deliberately uncancellable (nothing armed) unless a test passes a token.
 #pragma warning disable xUnit1051
 
+using System.Reflection;
+
 namespace LockFob.Tests;
 
 public class StateDumpTests
@@ -139,6 +141,86 @@ public class StateDumpTests
         (await waiting).Dispose();
         Assert.False(l.Describe().HasGrantableWaiter);
     }
+
+    [Fact]
+    public async Task AsyncReaderWriterLock_Describe_FlagsCompatibleHeadNotGranted()
+    {
+        // White-box: clear the writer token while a writer is queued; the head is now compatible but ungranted.
+        var l = new AsyncReaderWriterLock();
+        Assert.True(l.TryWriteLock(out var w));
+        var queued = l.WriteLockAsync();
+        var field = typeof(AsyncReaderWriterLock).GetField("_writeToken", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        object token = field.GetValue(l)!;
+        field.SetValue(l, 0UL);
+
+        var d = l.Describe();
+        Assert.True(d.HasGrantableWaiter);
+        Assert.Contains("GRANTABLE-WAITER-NOT-GRANTED", d.Text);
+
+        field.SetValue(l, token);
+        Assert.False(l.Describe().HasGrantableWaiter);
+        w.Dispose();
+        (await queued).Dispose();
+        Assert.False(l.Describe().HasGrantableWaiter);
+    }
+
+    [Fact]
+    public async Task ReentrantAsyncLock_Describe_FlagsIdleRootWithWaiters()
+    {
+        var l = new ReentrantAsyncLock();
+        var root = Root(l);
+        Assert.True(l.TryLock(out var s));
+        var queued = l.LockAsync();
+        root.ActiveChild = null;
+
+        var d = l.Describe();
+        Assert.True(d.HasGrantableWaiter);
+        Assert.Contains("depth=0 root queued=1 (leaf) GRANTABLE-WAITER-NOT-GRANTED", d.Text);
+
+        root.ActiveChild = s;
+        Assert.False(l.Describe().HasGrantableWaiter);
+        s.Dispose();
+        (await queued).Dispose();
+        Assert.False(l.Describe().HasGrantableWaiter);
+    }
+
+    [Fact]
+    public void ReentrantAsyncLock_Describe_FlagsIdleReleaseRequestedScope()
+    {
+        var l = new ReentrantAsyncLock();
+        Assert.True(l.TryLock(out var s));
+        s.ReleaseRequested = true; // idle, has a parent, no waiters: its lease should already have been returned
+
+        var d = l.Describe();
+        Assert.True(d.HasGrantableWaiter);
+        Assert.Contains("release-requested GRANTABLE-WAITER-NOT-GRANTED", d.Text);
+
+        s.ReleaseRequested = false;
+        Assert.False(l.Describe().HasGrantableWaiter);
+        s.Dispose();
+        Assert.False(l.IsHeld);
+    }
+
+    [Fact]
+    public void ReentrantAsyncLock_Describe_FlagsReleasedScopeStillLinked()
+    {
+        var l = new ReentrantAsyncLock();
+        Assert.True(l.TryLock(out var s));
+        s.Released = true; // released, yet the root still lends its lease to it
+
+        var d = l.Describe();
+        Assert.True(d.HasGrantableWaiter);
+        Assert.Contains("RELEASED-BUT-LINKED GRANTABLE-WAITER-NOT-GRANTED", d.Text);
+
+        s.Released = false;
+        Assert.False(l.Describe().HasGrantableWaiter);
+        s.Dispose();
+        Assert.False(l.IsHeld);
+    }
+
+    private static ReentrantAsyncLock.Scope Root(ReentrantAsyncLock l) =>
+        (ReentrantAsyncLock.Scope)typeof(ReentrantAsyncLock)
+            .GetField("_root", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(l)!;
 
     /// <summary>A key whose own members throw: Describe must never call them.</summary>
     private sealed class ThrowingKey
