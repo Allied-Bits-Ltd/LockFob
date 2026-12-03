@@ -20,6 +20,7 @@ internal static class HostRunCache
     public static IHostLauncher CreateLauncher(HostEntry entry, string repoRoot) => entry.Launcher switch
     {
         LauncherKind.Process => new ProcessLauncher(repoRoot),
+        LauncherKind.Server => new ServerLauncher(repoRoot),
         _ => throw new NotSupportedException($"{entry.Id}: launcher {entry.Launcher} is not implemented."),
     };
 }

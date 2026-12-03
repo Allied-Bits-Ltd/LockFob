@@ -17,7 +17,7 @@ internal sealed class ProcessLauncher : IHostLauncher
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(5);
 
-    private const int TailLines = 50;
+    internal const int TailLines = 50;
 
     private static readonly string[] HostVariables = ["LOCKFOB_HOST_RESULTS", "LOCKFOB_HOST_VARIANT", "LOCKFOB_HOST_FILTER", "LOCKFOB_HOST_DIAG"];
 
@@ -122,7 +122,7 @@ internal sealed class ProcessLauncher : IHostLauncher
             }
             catch (OperationCanceledException)
             {
-                KillTree(process);
+                ProcessTree.Kill(process);
                 ct.ThrowIfCancellationRequested();
                 string t = tail.ToString();
                 return new HostRun(null, -1, t, string.Create(CultureInfo.InvariantCulture,
@@ -154,19 +154,6 @@ internal sealed class ProcessLauncher : IHostLauncher
         }
     }
 
-    private static void KillTree(Process process)
-    {
-        try
-        {
-            process.Kill(entireProcessTree: true);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
-        {
-            // Already exited, or not killable; the wait below bounds the damage.
-        }
-        process.WaitForExit(30_000);
-    }
-
     private static void TryDelete(string path)
     {
         try
@@ -175,30 +162,6 @@ internal sealed class ProcessLauncher : IHostLauncher
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-        }
-    }
-
-    /// <summary>Thread-safe ring of the last N output lines.</summary>
-    private sealed class OutputTail(int capacity)
-    {
-        private readonly Queue<string> _lines = new();
-
-        public void Add(string? line)
-        {
-            if (line is null)
-                return;
-            lock (_lines)
-            {
-                if (_lines.Count == capacity)
-                    _lines.Dequeue();
-                _lines.Enqueue(line);
-            }
-        }
-
-        public override string ToString()
-        {
-            lock (_lines)
-                return string.Join("\n", _lines);
         }
     }
 }

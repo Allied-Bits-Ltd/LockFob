@@ -136,6 +136,38 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     }
 
     [Fact]
+    public async Task ServerExitsBeforeReady_FailsWithExitCodeAndTail()
+    {
+        // The Console host is no server: without LOCKFOB_HOST_RESULTS it prints its usage and exits with code 2.
+        HostEntry entry = HostCatalog.Find("AspNetCore", "default");
+        HostRun run = await new ServerLauncher(console.RepoRoot).RunAsync(entry, console.Built, TestContext.Current.CancellationToken);
+        Assert.Null(run.Report);
+        Assert.Equal(2, run.ExitCode);
+        Assert.NotNull(run.Failure);
+        Assert.StartsWith("AspNetCore/default exited with code 2 before it became ready", run.Failure);
+        Assert.Contains("Usage", run.Failure, StringComparison.Ordinal);
+        Assert.Contains(run.Failure, Expectations.Verify(entry, run));
+    }
+
+    [Fact]
+    public async Task ServerNeverReady_IsKilledAndFails()
+    {
+        HostEntry entry = HostCatalog.Find("AspNetCore", "default");
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["LOCKFOB_HOST_RESULTS"] = Path.Combine(Path.GetTempPath(), $"lockfob-never-ready-{Guid.NewGuid():N}.json"),
+            ["LOCKFOB_HOST_DIAG"] = "hang",
+        };
+        var launcher = new ServerLauncher(console.RepoRoot, readyTimeout: TimeSpan.FromSeconds(3), extraEnvironment: env);
+        HostRun run = await launcher.RunAsync(entry, console.Built, TestContext.Current.CancellationToken);
+        Assert.Null(run.Report);
+        Assert.NotNull(run.Failure);
+        Assert.StartsWith("AspNetCore/default did not become ready within 3 s", run.Failure);
+        Assert.NotNull(launcher.LastProcessId);
+        Assert.False(IsAlive(launcher.LastProcessId.Value), "server process still alive after the ready timeout");
+    }
+
+    [Fact]
     public async Task CrashingHost_FailsWithOutputTail()
     {
         HostRun run = await Launcher(diag: "crash", filter: FastScenario).RunAsync(ConsoleDefault, console.Built, TestContext.Current.CancellationToken);

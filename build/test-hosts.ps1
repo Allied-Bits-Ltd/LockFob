@@ -29,7 +29,7 @@ $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------------------------------------------------------
 # Expected host variants per environment ('Host/Variant'). Every expected variant must be built, or allow-listed below.
-$portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default', 'Worker/default')
+$portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default', 'Worker/default', 'AspNetCore/default')
 $ExpectedHosts = @{
     'local-windows' = $portable
     'local-linux'   = $portable
@@ -63,6 +63,7 @@ $HostBuilds = [ordered]@{
     'Console' = @{ Project = 'tests/hosts/LockFob.Host.Console/LockFob.Host.Console.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Console.dll' }
     'Aot'     = @{ Project = 'tests/LockFob.AotSmoke/LockFob.AotSmoke.csproj'; Kind = 'aot'; Output = 'LockFob.AotSmoke{exe}' }
     'Worker'  = @{ Project = 'tests/hosts/LockFob.Host.Worker/LockFob.Host.Worker.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Worker.dll' }
+    'AspNetCore' = @{ Project = 'tests/hosts/LockFob.Host.AspNetCore/LockFob.Host.AspNetCore.csproj'; Kind = 'publish'; Output = 'LockFob.Host.AspNetCore.dll' }
 }
 # ---------------------------------------------------------------------------------------------------------------
 

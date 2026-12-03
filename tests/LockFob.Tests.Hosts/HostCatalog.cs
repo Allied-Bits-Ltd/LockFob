@@ -54,6 +54,9 @@ internal static class HostCatalog
         new("Console", "restricted-pool", null, null, Common("Console.ParallelContention"), NoExtraCheck, LauncherKind.Process),
         new("Aot", "default", null, null, Common(), AotCheck, LauncherKind.Process),
         new("Worker", "default", null, null, Common("Worker.ContendingServices", "Worker.ShutdownCancelsWaits"), NoExtraCheck, LauncherKind.Process),
+        new("AspNetCore", "default", null, null,
+            Common("AspNetCore.KeyedBurst", "AspNetCore.ReaderWriterBurst", "AspNetCore.StarvedPool", "AspNetCore.AbortedRequests"),
+            NoExtraCheck, LauncherKind.Server),
     ];
 
     public static IReadOnlyList<HostEntry> All => s_all;
