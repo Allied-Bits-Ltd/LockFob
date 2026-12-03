@@ -12,5 +12,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\LockFob\LockFob.csproj" />
+    <ProjectReference Include="..\LockFob.HostScenarios\LockFob.HostScenarios.csproj" />
   </ItemGroup>
 </Project>

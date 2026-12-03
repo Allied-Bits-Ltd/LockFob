@@ -2,6 +2,20 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 
 using LockFob;
+using LockFob.HostScenarios;
+
+// Report mode: with LOCKFOB_HOST_RESULTS set, run the shared scenarios and write the host report.
+HostSettings settings = HostSettings.FromEnvironment();
+if (settings.ResultsPath is not null)
+{
+    var env = new ScenarioEnvironment(
+        () => LockFob.HostScenarios.Check.True(SynchronizationContext.Current is null, "SynchronizationContext.Current is null"),
+        isSingleThreaded: false,
+        canBlockThreads: true);
+    HostReport report = await ScenarioRunner.RunAsync("Aot", "default", env, CommonScenarios.All, settings.Filter);
+    HostReportWriter.WriteToFile(report, settings.ResultsPath);
+    return report.ExitCode;
+}
 
 // Exercises every primitive; each acquisition is released in a finally block. Exit code 0 means success.
 static void Check(bool condition, string what)

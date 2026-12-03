@@ -1,0 +1,10 @@
+<Project>
+  <!-- Host applications: inherit the repository settings (strong naming, analyzers, warnings as errors). -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../LockFob.HostScenarios/LockFob.HostScenarios.csproj" />
+  </ItemGroup>
+</Project>
