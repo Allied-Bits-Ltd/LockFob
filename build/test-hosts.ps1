@@ -6,7 +6,7 @@
   Builds the LockFob host applications, writes artifacts/hosts/manifest.json and runs the host orchestrator tests.
 .DESCRIPTION
   For the selected environment, builds or publishes every expected host variant to artifacts/hosts/<Host>/<Variant>/
-  (Console variants share one build), records each as built, failed (with reason) or skipped (allow-listed, with
+  (Console variants share one build; WinForms/Wpf build one target framework per variant), records each as built, failed (with reason) or skipped (allow-listed, with
   reason) in the manifest, then runs `dotnet test --project tests/LockFob.Tests.Hosts -c <Configuration>`.
   The manifest is written even when some builds failed; those rows then fail in the tests.
   Exits non-zero if any build failed or the tests failed.
@@ -30,11 +30,12 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------------------------------------------
 # Expected host variants per environment ('Host/Variant'). Every expected variant must be built, or allow-listed below.
 $portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default', 'Worker/default', 'AspNetCore/default')
+$windowsOnly = @('WinForms/net10', 'WinForms/net481', 'Wpf/net10', 'Wpf/net481')
 $ExpectedHosts = @{
-    'local-windows' = $portable
+    'local-windows' = $portable + $windowsOnly
     'local-linux'   = $portable
     'local-macos'   = $portable
-    'ci-windows'    = $portable
+    'ci-windows'    = $portable + $windowsOnly
     'ci-linux'      = $portable
     'ci-macos'      = $portable
 }
@@ -59,11 +60,17 @@ $AllowedSkips = @{
 
 # How each host is built. Kind: 'publish' (framework-dependent, shared by all variants) or 'aot' (Native AOT for the
 # current RID). Output is the file name inside the output directory; '{exe}' expands to '.exe' on Windows.
+# Frameworks (optional) maps each variant to the target framework published for it: such hosts are built once per
+# variant, into artifacts/hosts/<Host>/<Variant>/, instead of sharing one build.
 $HostBuilds = [ordered]@{
     'Console' = @{ Project = 'tests/hosts/LockFob.Host.Console/LockFob.Host.Console.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Console.dll' }
     'Aot'     = @{ Project = 'tests/LockFob.AotSmoke/LockFob.AotSmoke.csproj'; Kind = 'aot'; Output = 'LockFob.AotSmoke{exe}' }
     'Worker'  = @{ Project = 'tests/hosts/LockFob.Host.Worker/LockFob.Host.Worker.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Worker.dll' }
     'AspNetCore' = @{ Project = 'tests/hosts/LockFob.Host.AspNetCore/LockFob.Host.AspNetCore.csproj'; Kind = 'publish'; Output = 'LockFob.Host.AspNetCore.dll' }
+    'WinForms' = @{ Project = 'tests/hosts/LockFob.Host.WinForms/LockFob.Host.WinForms.csproj'; Kind = 'publish'; Output = 'LockFob.Host.WinForms.exe'
+                    Frameworks = @{ 'net10' = 'net10.0-windows'; 'net481' = 'net481' } }
+    'Wpf'      = @{ Project = 'tests/hosts/LockFob.Host.Wpf/LockFob.Host.Wpf.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Wpf.exe'
+                    Frameworks = @{ 'net10' = 'net10.0-windows'; 'net481' = 'net481' } }
 }
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -91,7 +98,7 @@ function Get-Rid {
     return "$os-$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())"
 }
 
-function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir) {
+function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [string]$framework) {
     if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
     $project = Join-Path $root $spec.Project
     $exe = if ($IsWindows) { '.exe' } else { '' }
@@ -106,6 +113,10 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir) {
             }
             Write-Host "==> $name : dotnet publish (Native AOT, $rid) -> $outDir"
             & dotnet publish $project -c $Configuration -r $rid -o $outDir --nologo | Out-Host
+        }
+        elseif ($framework) {
+            Write-Host "==> $name : dotnet publish ($framework) -> $outDir"
+            & dotnet publish $project -c $Configuration -f $framework -o $outDir --nologo | Out-Host
         }
         else {
             Write-Host "==> $name : dotnet publish -> $outDir"
@@ -139,7 +150,7 @@ if ($onlyHosts.Count -gt 0 -and (Test-Path $manifestPath)) {
 }
 
 $buildFailed = $false
-$results = @{}   # host -> build result (one build per host; variants share it)
+$results = @{}   # host (or host/variant for per-framework hosts) -> build result
 foreach ($id in $expected) {
     $hostName, $variant = $id -split '/', 2
     if ($onlyHosts.Count -gt 0 -and $onlyHosts -notcontains $hostName) { continue }
@@ -153,17 +164,28 @@ foreach ($id in $expected) {
         $buildFailed = $true
         continue
     }
-    if (-not $results.ContainsKey($hostName)) {
-        $spec = $HostBuilds[$hostName]
+    $spec = $HostBuilds[$hostName]
+    $framework = $null
+    $buildKey = $hostName
+    if ($spec.Contains('Frameworks')) {
+        $framework = $spec.Frameworks[$variant]
+        $buildKey = $id
+    }
+    if (-not $results.ContainsKey($buildKey)) {
         # Shared-build hosts publish once into the directory of the first variant built.
         try {
-            $results[$hostName] = Invoke-HostBuild $hostName $spec (Join-Path $hostsDir "$hostName/$variant")
+            if ($spec.Contains('Frameworks') -and -not $framework) {
+                $results[$buildKey] = @{ Status = 'failed'; Path = $null; Reason = "no target framework for variant $variant in test-hosts.ps1" }
+            }
+            else {
+                $results[$buildKey] = Invoke-HostBuild $hostName $spec (Join-Path $hostsDir "$hostName/$variant") $framework
+            }
         }
         catch {
-            $results[$hostName] = @{ Status = 'failed'; Path = $null; Reason = "build threw: $($_.Exception.Message)" }
+            $results[$buildKey] = @{ Status = 'failed'; Path = $null; Reason = "build threw: $($_.Exception.Message)" }
         }
     }
-    $res = $results[$hostName]
+    $res = $results[$buildKey]
     if ($res.Status -ne 'built') { $buildFailed = $true; Write-Warning "$id : $($res.Reason)" }
     $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = $res.Status; path = $res.Path; reason = $res.Reason })
 }

@@ -1,0 +1,7 @@
+<!-- Compiled as a Page (see the project file) so that Program.Main owns startup and the exit code. -->
+<Application x:Class="LockFob.Host.Wpf.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+  <Application.Resources />
+</Application>

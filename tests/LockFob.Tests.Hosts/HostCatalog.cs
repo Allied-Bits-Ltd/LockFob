@@ -45,7 +45,17 @@ internal static class HostCatalog
 {
     private static readonly Func<HostReport, string?> NoExtraCheck = _ => null;
 
+    private static readonly OSPlatform[] Windows = [OSPlatform.Windows];
+
+    private const string WinFormsContext = "System.Windows.Forms.WindowsFormsSynchronizationContext";
+    private const string WpfContext = "System.Windows.Threading.DispatcherSynchronizationContext";
+    private const string NetCoreTarget = ".NETCoreApp,Version=v10.0";
+    private const string NetStandardTarget = ".NETStandard,Version=v2.0";
+
     private static string[] Common(params string[] own) => [.. CommonScenarios.Names, .. own];
+
+    /// <summary>Scenarios of the desktop UI hosts (UiScenarios in tests/hosts/Shared).</summary>
+    private static string[] Ui() => Common("Ui.TimerKeepsTicking", "Ui.BackgroundReleaseResumesOnUi", "Ui.HoldAcrossUiAwaits");
 
     private static readonly HostEntry[] s_all =
     [
@@ -57,6 +67,10 @@ internal static class HostCatalog
         new("AspNetCore", "default", null, null,
             Common("AspNetCore.KeyedBurst", "AspNetCore.ReaderWriterBurst", "AspNetCore.StarvedPool", "AspNetCore.AbortedRequests"),
             NoExtraCheck, LauncherKind.Server),
+        new("WinForms", "net10", Windows, WinFormsContext, Ui(), LibraryTarget(NetCoreTarget), LauncherKind.Process),
+        new("WinForms", "net481", Windows, WinFormsContext, Ui(), LibraryTarget(NetStandardTarget), LauncherKind.Process),
+        new("Wpf", "net10", Windows, WpfContext, Ui(), LibraryTarget(NetCoreTarget), LauncherKind.Process),
+        new("Wpf", "net481", Windows, WpfContext, Ui(), LibraryTarget(NetStandardTarget), LauncherKind.Process),
     ];
 
     public static IReadOnlyList<HostEntry> All => s_all;
@@ -64,6 +78,9 @@ internal static class HostCatalog
     public static HostEntry Find(string host, string variant) =>
         Array.Find(s_all, e => e.Host == host && e.Variant == variant)
         ?? throw new ArgumentException($"No catalog entry {host}/{variant}.", nameof(host));
+
+    private static Func<HostReport, string?> LibraryTarget(string expected) =>
+        r => r.LibraryTarget == expected ? null : $"libraryTarget '{r.LibraryTarget}', expected '{expected}'";
 
     private static string? AotCheck(HostReport r) =>
         r.Framework.Contains(".NET", StringComparison.Ordinal) ? null : $"framework '{r.Framework}' does not contain '.NET'";

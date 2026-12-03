@@ -1,0 +1,7 @@
+<Window x:Class="LockFob.Host.Wpf.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="LockFob WPF host" Width="320" Height="120"
+        WindowStartupLocation="Manual" Left="0" Top="0" ShowActivated="False">
+  <TextBlock Text="Running LockFob host scenarios..." HorizontalAlignment="Center" VerticalAlignment="Center" />
+</Window>
