@@ -79,3 +79,57 @@ core count and should not be compared as a benchmark; use `benchmarks/` for perf
 - Native AOT smoke test and package validation on remote hosts: not part of this verification (see
   [building.md](building.md)).
 - Other operating systems, architectures and .NET runtime versions than those listed above.
+
+## Host-application tests
+
+Results of `build/test-hosts.ps1` (Windows, in place) and `build/test-remote.ps1 -Hosts` (the three remote hosts,
+`git archive HEAD`). All four runs used commit `2ec2f8f` (branch `v1`) on 2026-12-03. Environment `local-*`, Release.
+See [testing.md](testing.md#host-application-tests) for what the hosts do. "pass (n)" means that the host ran and
+every one of its n catalog scenarios passed. The host's environment checks (context type, library target, browser
+flags) also passed. "fail (env)" means that the host could not be built on that machine for the reason given; it is
+not a library failure.
+
+| Host / variant | Windows x64 (local) | Linux x64 host | Linux arm64 host | macOS arm64 host |
+| --- | --- | --- | --- | --- |
+| Console/default | pass (12) | pass (12) | pass (12) | pass (12) |
+| Console/servergc | pass (12) | pass (12) | pass (12) | pass (12) |
+| Console/restricted-pool | pass (12) | pass (12) | pass (12) | pass (12) |
+| Aot/default | pass (11) | fail (env) ¹ | fail (env) ² | fail (env) ³ |
+| Worker/default | pass (13) | pass (13) | pass (13) | pass (13) |
+| AspNetCore/default | pass (15) | pass (15) | pass (15) | pass (15) |
+| BlazorWasm/default | pass (11), Edge | pass (11), Edge | pass (11), Firefox (snap) | pass (11), Edge |
+| WinForms/net10 | pass (14) | n/a | n/a | n/a |
+| WinForms/net481 | pass (14) | n/a | n/a | n/a |
+| Wpf/net10 | pass (14) | n/a | n/a | n/a |
+| Wpf/net481 | pass (14) | n/a | n/a | n/a |
+| ClassicAspNet/net481 | pass (14) | n/a | n/a | n/a |
+| Maui/windows | pass (14) | n/a | n/a | n/a |
+| Maui/maccatalyst | n/a | n/a | n/a | fail (env) ⁴ |
+| Orchestrator total (`LockFob.Tests.Hosts`) | 245: 230 passed, 15 skipped, 0 failed | 245: 128 passed, 105 skipped, 12 failed | 245: 128 passed, 105 skipped, 12 failed | 245: 128 passed, 90 skipped, 27 failed |
+
+"n/a": the variant is not expected on that OS, so its rows are skipped ("runs only on Windows/macOS"). All the
+failed orchestrator rows come from the "fail (env)" builds: one row per catalog scenario plus the environment row.
+
+1. Linux x64 host (Ubuntu 26.04, Ubuntu's .NET build): the Native AOT link fails because the Brotli development
+   libraries are not installed: `cannot find -lbrotlienc` / `-lbrotlidec` / `-lbrotlicommon`.
+2. Linux arm64 host (Ubuntu's .NET build): the Native AOT link fails because the OpenSSL development libraries are
+   not installed: `cannot find -lssl` / `-lcrypto`.
+3. macOS arm64 host: the SDK is 10.0.103, and its ILCompiler package 10.0.3 has a known high-severity vulnerability.
+   `NU1903` is a warning treated as an error, so restore fails. A newer SDK is needed.
+4. macOS arm64 host: the `maui-maccatalyst` workload (27.2) is installed, but it requires Xcode 27.2, and the
+   machine has Xcode 26.0: "This version of .NET for MacCatalyst (27.2.10000) requires Xcode 27.2". A probe build
+   with the Xcode check turned off (not committed) still failed. The UIKit bindings reference types that are not in
+   the Mac Catalyst 26.0 SDK (`MT4162`). The Mac Catalyst app was therefore not launched.
+
+Runtimes: Windows and both Linux hosts ran .NET 10.0.15, and the macOS host ran .NET 10.0.3. BlazorWasm ran the
+.NET 10.0.15 WebAssembly runtime, single-threaded, on every machine. The `net481` hosts ran .NET Framework 4.8.1.
+
+### Host-application tests not run
+
+- Maui/maccatalyst on any machine. As a result, the macOS app launcher, the `UIKit.UIKitSynchronizationContext`
+  context type in the catalog, the macOS kill path for a hung app (`lsappinfo`, then `pkill`) and the Mac Catalyst
+  behaviour on an unhandled exception have not been run on a real machine.
+- Native AOT on the three remote hosts (see notes 1–3).
+- The CI host jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`): the branch has not been pushed, so CI has not run.
+  The `ci-windows` IIS Express allow-list entry and the macOS hosted-runner GUI question are therefore unverified.
+- Android and iOS hosts: deferred, not part of this version.

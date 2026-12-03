@@ -103,6 +103,97 @@ differs from the tested code.
 A small console app that exercises every primitive; it is published with Native AOT and must produce no trim or AOT
 warnings and exit with code 0. See [building.md](building.md).
 
+## Host-application tests
+
+### What and why
+
+The unit, hooks, Coyote and stress layers run inside a test runner, where `SynchronizationContext.Current` is null
+and the thread pool has its default settings. Applications are different: a UI thread has a single-threaded context,
+a classic ASP.NET request has its own context, a browser has a single-threaded WebAssembly runtime, a server uses
+server GC, and a host may restrict the thread pool. The host-application tests run the same scenarios inside real
+applications of each kind. They check that the library works there and that waiters resume on the right context.
+For example, a waiter queued on the UI thread and released from a thread-pool thread must resume on the UI thread,
+not inline on the releaser's thread.
+
+| Host (`tests/hosts`, `tests/LockFob.AotSmoke`) | Variants | Platforms | Extra scenarios |
+| --- | --- | --- | --- |
+| Console | `default`, `servergc`, `restricted-pool` | all | parallel contention |
+| Aot (Native AOT) | `default` | all | — |
+| Worker (Generic Host) | `default` | all | contending services, shutdown cancels waits |
+| AspNetCore | `default` | all | keyed and reader/writer request bursts, starved pool, aborted requests |
+| BlazorWasm (headless Edge, Chrome or Firefox) | `default` | all | — |
+| WinForms, Wpf | `net10`, `net481` | Windows | UI-context scenarios |
+| ClassicAspNet (IIS Express) | `net481` | Windows | keyed and reader/writer request bursts, aborted requests |
+| Maui | `windows`, `maccatalyst` | Windows, macOS | UI-context scenarios |
+
+Every host runs the common scenarios of `tests/LockFob.HostScenarios`, which uses only the public API: contention,
+cancellation and timeout, `TryLock` while held, cross-thread release for each primitive, reader/writer upgrade and
+downgrade, and reentrant nesting. Each host writes a JSON report with the runtime, architecture, the library target
+framework it loaded, the synchronization context type, and the result of each scenario. The xUnit orchestrator
+`tests/LockFob.Tests.Hosts` starts each host and reads its report. It produces one test row per host and scenario,
+and it fails a row when:
+
+- a scenario fails;
+- the catalog (`HostCatalog.cs`) expects a scenario that is missing from the report;
+- the context type, the library target or the browser flags differ from the catalog;
+- the host crashes, in which case the failure carries the exit code and the output tail;
+- the host hangs. The process tree is killed after 5 minutes, and each scenario has a 30-second watchdog.
+
+Assertions are never timing-based.
+
+### Running
+
+```
+pwsh build/test-hosts.ps1                     # build every host this OS expects, write the manifest, run the tests
+pwsh build/test-hosts.ps1 -Only Console -NoTest
+pwsh build/test-hosts.ps1 -KeepResults        # also keep results and each host's report under artifacts/hosts-results/
+pwsh build/test-remote.ps1 -Host <ssh-host> -Hosts -Label linux-x64
+```
+
+`build/test-hosts.ps1` builds or publishes each expected host variant to `artifacts/hosts/` and writes
+`artifacts/hosts/manifest.json`, recording each variant as built, failed with a reason, or skipped with an allow-listed
+reason. It then runs `dotnet test --project tests/LockFob.Tests.Hosts`, and it exits non-zero if a build or a test
+failed. Without a manifest, as in a plain `dotnet test` of the solution, every host row is an explicit skip:
+"host apps not built; run build/test-hosts.ps1".
+
+`build/test-remote.ps1 -Hosts` ships `git archive HEAD` to an ssh host and runs `build/test-hosts.ps1 -KeepResults`
+there. It fetches the manifest, the test results and the host reports back to `artifacts/remote/<label>/`, then
+deletes the remote work directory. The strong-name key policy is the same as for the other remote runs (see the
+script header). PowerShell 7 must be installed on the host. The script looks for it on `PATH` and in the usual
+install locations, preview builds included.
+
+Requirements: the .NET 10 SDK on every machine. Windows also needs the .NET Framework 4.8.1 targeting pack, IIS
+Express for ClassicAspNet, and the MAUI workload with the Windows App SDK. macOS needs the `maui-maccatalyst`
+workload and the Xcode version that workload requires. BlazorWasm needs Edge, Chrome or Firefox; snap-packaged
+Firefox on Ubuntu is supported. Native AOT needs the platform toolchain: on Linux, clang or gcc and the development
+packages the runtime links against (zlib, OpenSSL and Brotli on Ubuntu's own .NET build).
+
+### Environments and allow-lists
+
+`-Environment` defaults from the OS: `local-windows`, `local-linux` or `local-macos`, and `ci-*` when `CI=true`.
+`$ExpectedHosts` in the script lists the variants each environment must build. A variant that cannot be built fails,
+unless the environment's `$AllowedSkips` lists it with a reason. A skip may depend on a prerequisite check, and then
+it applies only while that prerequisite is missing. The current entries are:
+
+- `ci-windows`: `ClassicAspNet/net481`, when IIS Express is not installed on the hosted runner.
+- `local-macos`: `Maui/maccatalyst`, while the `maui-maccatalyst` workload is not installed. It was added because
+  installing the workload on the macOS test machine needs admin rights.
+
+Add an entry only with recorded evidence, in a comment next to it.
+
+### Adding a host
+
+1. Create the app under `tests/hosts/LockFob.Host.<Name>/`. It inherits `tests/hosts/Directory.Build.props` and
+   references `LockFob.HostScenarios`. Do not add it to `LockFob.slnx`. The app runs `ScenarioRunner` with
+   `HostSettings` from the environment and writes the report.
+2. Add a `HostEntry` to `HostCatalog.cs` with the platform, the expected context type, the scenarios and the
+   launcher kind (process, server, IIS Express, browser or macOS app).
+3. Add its build to `$HostBuilds` in `build/test-hosts.ps1`, and add the variants to `$ExpectedHosts` for each
+   environment.
+4. Run `pwsh build/test-hosts.ps1 -Only <Name>`, then the full script.
+
+Results per machine are in [platform-results.md](platform-results.md#host-application-tests).
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on pushes and pull requests to `main`, and can be started manually
@@ -112,6 +203,9 @@ Windows), `LockFob.Tests.Hooks`, `LockFob.Coyote` and the 60-second stress run; 
 when a job fails. A separate job installs clang and the zlib headers, then publishes and runs the Native AOT smoke app on
 `ubuntu-latest`; the job fails if the toolchain is still missing. A Windows job packs the library, runs `build/verify-package.ps1`
 and uploads the package as `UNSIGNED-NOT-FOR-RELEASE-nupkg`.
+Three host-application jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`) run `build/test-hosts.ps1` with the
+`ci-*` environment and upload the manifest, test results and host reports (see
+[Host-application tests](#host-application-tests)).
 
 CI has no access to the strong-name key or to any code-signing certificate and references no secrets: each job
 creates a throwaway key with `build/new-key.ps1`. Packages from CI are for checking the packaging pipeline only;

@@ -88,6 +88,17 @@ using (var outer = await reentrant.LockAsync(cancellationToken))
 Reentrancy here is explicit and hierarchical, and it comes with a contract you must read before using it: a nested
 acquisition borrows its parent's lease. See [docs/semantics.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/semantics.md#reentrantasynclock).
 
+## Testing
+
+LockFob is tested in layers: unit and regression tests on `net10.0` and `net481`, hooked deterministic interleavings,
+model-based property tests, Coyote systematic testing, a stress runner with a watchdog, and a Native AOT smoke app.
+Host-application tests also run shared scenarios inside real applications: console (including server GC and a
+restricted thread pool), Native AOT, worker, ASP.NET Core, Blazor WebAssembly in a headless browser, WinForms and WPF
+on .NET 10 and .NET Framework 4.8.1, classic ASP.NET, and MAUI. They check, for example, that a waiter released from
+a thread-pool thread resumes on its UI or request context. See [docs/testing.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/testing.md) for
+what each layer covers, and [docs/platform-results.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/platform-results.md) for the
+results per machine.
+
 ## Documentation
 
 - [docs/semantics.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/semantics.md): the behaviour contract of every primitive, including the documented
