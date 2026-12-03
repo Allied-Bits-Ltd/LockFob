@@ -6,7 +6,8 @@
   Builds the LockFob host applications, writes artifacts/hosts/manifest.json and runs the host orchestrator tests.
 .DESCRIPTION
   For the selected environment, builds or publishes every expected host variant to artifacts/hosts/<Host>/<Variant>/
-  (Console variants share one build; WinForms/Wpf build one target framework per variant), records each as built, failed (with reason) or skipped (allow-listed, with
+  (Console variants share one build; WinForms/Wpf build one target framework per variant; ClassicAspNet is a site
+  directory served by IIS Express), records each as built, failed (with reason) or skipped (allow-listed, with
   reason) in the manifest, then runs `dotnet test --project tests/LockFob.Tests.Hosts -c <Configuration>`.
   The manifest is written even when some builds failed; those rows then fail in the tests.
   Exits non-zero if any build failed or the tests failed.
@@ -30,7 +31,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------------------------------------------
 # Expected host variants per environment ('Host/Variant'). Every expected variant must be built, or allow-listed below.
 $portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default', 'Worker/default', 'AspNetCore/default')
-$windowsOnly = @('WinForms/net10', 'WinForms/net481', 'Wpf/net10', 'Wpf/net481')
+$windowsOnly = @('WinForms/net10', 'WinForms/net481', 'Wpf/net10', 'Wpf/net481', 'ClassicAspNet/net481')
 $ExpectedHosts = @{
     'local-windows' = $portable + $windowsOnly
     'local-linux'   = $portable
@@ -41,7 +42,8 @@ $ExpectedHosts = @{
 }
 
 # Allow-listed skips per environment: 'Host/Variant' = 'reason'. A skipped row is written to the manifest with the
-# reason and the orchestrator skips it; anything expected and not built and not listed here fails.
+# reason and the orchestrator skips it; anything expected and not built and not listed here fails. For a host with a
+# Prerequisite (see $HostBuilds) the entry applies only when the prerequisite is missing; the host is built otherwise.
 $AllowedSkips = @{
     'local-windows' = @{
         # e.g. 'Maui/windows' = 'Windows App SDK workload not installed'
@@ -51,6 +53,7 @@ $AllowedSkips = @{
     'local-macos'   = @{
     }
     'ci-windows'    = @{
+        'ClassicAspNet/net481' = 'IIS Express not installed on hosted runner'
     }
     'ci-linux'      = @{
     }
@@ -62,6 +65,11 @@ $AllowedSkips = @{
 # current RID). Output is the file name inside the output directory; '{exe}' expands to '.exe' on Windows.
 # Frameworks (optional) maps each variant to the target framework published for it: such hosts are built once per
 # variant, into artifacts/hosts/<Host>/<Variant>/, instead of sharing one build.
+# Kind 'site' is a classic ASP.NET site: the project is published into <dir>/bin, its generated <Output>.config
+# (Web.config plus binding redirects) becomes <dir>/Web.config, SiteFiles are copied to <dir>, and the manifest path is
+# the site directory <dir>.
+# Prerequisite (optional) is a scriptblock returning $null when the host can be built and run here, else why not; such
+# a host is then skipped when allow-listed and fails otherwise.
 $HostBuilds = [ordered]@{
     'Console' = @{ Project = 'tests/hosts/LockFob.Host.Console/LockFob.Host.Console.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Console.dll' }
     'Aot'     = @{ Project = 'tests/LockFob.AotSmoke/LockFob.AotSmoke.csproj'; Kind = 'aot'; Output = 'LockFob.AotSmoke{exe}' }
@@ -71,6 +79,12 @@ $HostBuilds = [ordered]@{
                     Frameworks = @{ 'net10' = 'net10.0-windows'; 'net481' = 'net481' } }
     'Wpf'      = @{ Project = 'tests/hosts/LockFob.Host.Wpf/LockFob.Host.Wpf.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Wpf.exe'
                     Frameworks = @{ 'net10' = 'net10.0-windows'; 'net481' = 'net481' } }
+    'ClassicAspNet' = @{ Project = 'tests/hosts/LockFob.Host.ClassicAspNet/LockFob.Host.ClassicAspNet.csproj'; Kind = 'site'
+                         Output = 'LockFob.Host.ClassicAspNet.dll'; SiteFiles = @('Global.asax')
+                         Prerequisite = {
+                             if ($IsWindows -and (Test-Path (Join-Path $env:ProgramFiles 'IIS Express/iisexpress.exe'))) { $null }
+                             else { 'IIS Express not installed' }
+                         } }
 }
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -114,6 +128,10 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
             Write-Host "==> $name : dotnet publish (Native AOT, $rid) -> $outDir"
             & dotnet publish $project -c $Configuration -r $rid -o $outDir --nologo | Out-Host
         }
+        elseif ($spec.Kind -eq 'site') {
+            Write-Host "==> $name : dotnet publish (classic ASP.NET site) -> $outDir"
+            & dotnet publish $project -c $Configuration -o (Join-Path $outDir 'bin') --nologo | Out-Host
+        }
         elseif ($framework) {
             Write-Host "==> $name : dotnet publish ($framework) -> $outDir"
             & dotnet publish $project -c $Configuration -f $framework -o $outDir --nologo | Out-Host
@@ -128,6 +146,16 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
         $env:PATH = $savedPath
     }
     if ($code -ne 0) { return @{ Status = 'failed'; Path = $null; Reason = "dotnet publish exited with code $code" } }
+    if ($spec.Kind -eq 'site') {
+        $config = Join-Path $outDir "bin/$($spec.Output).config"
+        if (-not (Test-Path $config)) { return @{ Status = 'failed'; Path = $null; Reason = "generated site configuration not found: $config" } }
+        Move-Item -Force $config (Join-Path $outDir 'Web.config')
+        foreach ($f in $spec.SiteFiles) { Copy-Item (Join-Path (Split-Path $project) $f) $outDir }
+        if (-not (Test-Path (Join-Path $outDir "bin/$($spec.Output)"))) {
+            return @{ Status = 'failed'; Path = $null; Reason = "build output not found: $(Join-Path $outDir "bin/$($spec.Output)")" }
+        }
+        $output = $outDir
+    }
     if (-not (Test-Path $output)) { return @{ Status = 'failed'; Path = $null; Reason = "build output not found: $output" } }
     $rel = [IO.Path]::GetRelativePath($root, $output) -replace '\\', '/'
     return @{ Status = 'built'; Path = $rel; Reason = $null }
@@ -154,9 +182,17 @@ $results = @{}   # host (or host/variant for per-framework hosts) -> build resul
 foreach ($id in $expected) {
     $hostName, $variant = $id -split '/', 2
     if ($onlyHosts.Count -gt 0 -and $onlyHosts -notcontains $hostName) { continue }
-    if ($skips.Contains($id)) {
+    $hasPrerequisite = $HostBuilds.Contains($hostName) -and $HostBuilds[$hostName].Contains('Prerequisite')
+    $missing = if ($hasPrerequisite) { & $HostBuilds[$hostName].Prerequisite } else { $null }
+    if ($skips.Contains($id) -and (-not $hasPrerequisite -or $missing)) {
         Write-Host "==> $id : skipped ($($skips[$id]))"
         $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = 'skipped'; path = $null; reason = $skips[$id] })
+        continue
+    }
+    if ($missing) {
+        Write-Warning "$id : $missing"
+        $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = 'failed'; path = $null; reason = $missing })
+        $buildFailed = $true
         continue
     }
     if (-not $HostBuilds.Contains($hostName)) {

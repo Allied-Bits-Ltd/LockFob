@@ -32,6 +32,9 @@ internal sealed record HostEntry(
 {
     public string Id => Host + "/" + Variant;
 
+    /// <summary>Concurrent requests of each burst load scenario (*.KeyedBurst, *.ReaderWriterBurst, *.StarvedPool).</summary>
+    public int BurstRequests { get; init; } = 200;
+
     public bool RunsOnCurrentOs => Platforms is null || Array.Exists(Platforms, RuntimeInformation.IsOSPlatform);
 
     public string PlatformNames => Platforms is null ? "all" : string.Join(" or ", Array.ConvertAll(Platforms, Name));
@@ -49,6 +52,7 @@ internal static class HostCatalog
 
     private const string WinFormsContext = "System.Windows.Forms.WindowsFormsSynchronizationContext";
     private const string WpfContext = "System.Windows.Threading.DispatcherSynchronizationContext";
+    private const string AspNetContext = "System.Web.AspNetSynchronizationContext";
     private const string NetCoreTarget = ".NETCoreApp,Version=v10.0";
     private const string NetStandardTarget = ".NETStandard,Version=v2.0";
 
@@ -71,6 +75,9 @@ internal static class HostCatalog
         new("WinForms", "net481", Windows, WinFormsContext, Ui(), LibraryTarget(NetStandardTarget), LauncherKind.Process),
         new("Wpf", "net10", Windows, WpfContext, Ui(), LibraryTarget(NetCoreTarget), LauncherKind.Process),
         new("Wpf", "net481", Windows, WpfContext, Ui(), LibraryTarget(NetStandardTarget), LauncherKind.Process),
+        new("ClassicAspNet", "net481", Windows, AspNetContext,
+            Common("Classic.KeyedBurst", "Classic.ReaderWriterBurst", "Classic.AbortedRequests"),
+            LibraryTarget(NetStandardTarget), LauncherKind.IisExpress) { BurstRequests = 100 },
     ];
 
     public static IReadOnlyList<HostEntry> All => s_all;

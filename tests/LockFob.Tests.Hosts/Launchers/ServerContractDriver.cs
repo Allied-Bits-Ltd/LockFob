@@ -23,7 +23,6 @@ namespace LockFob.Tests.Hosts.Launchers;
 /// </remarks>
 internal sealed class ServerContractDriver(HttpClient http, HostEntry entry)
 {
-    public const int BurstRequests = 200;
     public const int AbortedWaits = 50;
 
     private const int MaxReportedClientProblems = 5;
@@ -75,19 +74,20 @@ internal sealed class ServerContractDriver(HttpClient http, HostEntry entry)
         }
     }
 
-    /// <summary>All requests of a load scenario at once, under a per-scenario watchdog.</summary>
+    /// <summary>All <see cref="HostEntry.BurstRequests"/> requests of a load scenario at once, under a per-scenario watchdog.</summary>
     private async Task BurstAsync(string name, TimeSpan timeout, List<string> problems, CancellationToken ct)
     {
         string escaped = Uri.EscapeDataString(name);
-        if (!await PostAsync(string.Create(CultureInfo.InvariantCulture, $"begin/{escaped}?n={BurstRequests}"), null, problems, ct).ConfigureAwait(false))
+        int count = entry.BurstRequests;
+        if (!await PostAsync(string.Create(CultureInfo.InvariantCulture, $"begin/{escaped}?n={count}"), null, problems, ct).ConfigureAwait(false))
             return;
 
         var client = new List<string>();
         using (var scenarioCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             scenarioCts.CancelAfter(timeout);
-            var requests = new Task<string?>[BurstRequests];
-            for (int i = 0; i < BurstRequests; i++)
+            var requests = new Task<string?>[count];
+            for (int i = 0; i < count; i++)
                 requests[i] = SendBurstAsync(escaped, i, scenarioCts.Token, ct);
             foreach (string? p in await Task.WhenAll(requests).ConfigureAwait(false))
                 if (p is not null)

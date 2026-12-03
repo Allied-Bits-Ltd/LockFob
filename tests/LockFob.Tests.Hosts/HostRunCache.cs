@@ -21,6 +21,7 @@ internal static class HostRunCache
     {
         LauncherKind.Process => new ProcessLauncher(repoRoot),
         LauncherKind.Server => new ServerLauncher(repoRoot),
+        LauncherKind.IisExpress => new IisExpressLauncher(repoRoot),
         _ => throw new NotSupportedException($"{entry.Id}: launcher {entry.Launcher} is not implemented."),
     };
 }

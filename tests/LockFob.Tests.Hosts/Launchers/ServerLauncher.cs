@@ -18,7 +18,8 @@ namespace LockFob.Tests.Hosts.Launchers;
 /// <remarks>
 /// Starting the process is the only host-specific part: a server that is not a self-hosted executable (classic
 /// ASP.NET under IIS Express) passes its own <see cref="ServerStart"/> and, when its process does not exit on
-/// <c>/shutdown</c>, <c>exitsOnShutdown: false</c>.
+/// <c>/shutdown</c>, <c>exitsOnShutdown: false</c>; one that only answers to a host name (IIS Express binds
+/// <c>localhost</c>) passes it as <c>loopbackHost</c>.
 /// </remarks>
 internal sealed class ServerLauncher : IHostLauncher
 {
@@ -41,6 +42,7 @@ internal sealed class ServerLauncher : IHostLauncher
     private readonly IReadOnlyDictionary<string, string> _extraEnvironment;
     private readonly ServerStart _start;
     private readonly bool _exitsOnShutdown;
+    private readonly string _loopbackHost;
 
     /// <param name="timeout">Watchdog for the whole run; default 5 minutes.</param>
     /// <param name="readyTimeout">How long <c>/ready</c> is polled; default 60 s.</param>
@@ -48,8 +50,10 @@ internal sealed class ServerLauncher : IHostLauncher
     /// <param name="start">How the server process is started; default <see cref="SelfHostedStart"/>.</param>
     /// <param name="exitsOnShutdown">Whether the process exits by itself after <c>/shutdown</c> with the report's exit
     /// code; when false it is killed after <c>/shutdown</c> and the report's own exit code is used.</param>
+    /// <param name="loopbackHost">Host name of the base URL; default <c>127.0.0.1</c>.</param>
     public ServerLauncher(string repoRoot, TimeSpan? timeout = null, TimeSpan? readyTimeout = null,
-        IReadOnlyDictionary<string, string>? extraEnvironment = null, ServerStart? start = null, bool exitsOnShutdown = true)
+        IReadOnlyDictionary<string, string>? extraEnvironment = null, ServerStart? start = null, bool exitsOnShutdown = true,
+        string loopbackHost = "127.0.0.1")
     {
         _repoRoot = repoRoot;
         _timeout = timeout ?? DefaultTimeout;
@@ -57,6 +61,7 @@ internal sealed class ServerLauncher : IHostLauncher
         _extraEnvironment = extraEnvironment ?? new Dictionary<string, string>();
         _start = start ?? SelfHostedStart;
         _exitsOnShutdown = exitsOnShutdown;
+        _loopbackHost = loopbackHost;
     }
 
     /// <summary>Process id of the most recent run (for self-tests).</summary>
@@ -81,24 +86,33 @@ internal sealed class ServerLauncher : IHostLauncher
         {
             psi.FileName = path;
         }
+        SetHostEnvironment(psi, entry, baseUrl, extraEnvironment);
+        return psi;
+    }
+
+    /// <summary>
+    /// Replaces any inherited host variables with LOCKFOB_HOST_URL and LOCKFOB_HOST_VARIANT of this run, plus the
+    /// extra variables.
+    /// </summary>
+    public static void SetHostEnvironment(ProcessStartInfo psi, HostEntry entry, Uri baseUrl, IReadOnlyDictionary<string, string> extraEnvironment)
+    {
         foreach (string name in HostVariables)
             psi.Environment.Remove(name);
         psi.Environment["LOCKFOB_HOST_URL"] = baseUrl.GetLeftPart(UriPartial.Authority);
         psi.Environment["LOCKFOB_HOST_VARIANT"] = entry.Variant;
         foreach (KeyValuePair<string, string> kv in extraEnvironment)
             psi.Environment[kv.Key] = kv.Value;
-        return psi;
     }
 
-    /// <summary>A loopback base URL on a port that was free a moment ago.</summary>
-    private static Uri FreeLoopbackUrl()
+    /// <summary>A loopback base URL (host <c>loopbackHost</c>) on a port that was free a moment ago.</summary>
+    private Uri FreeLoopbackUrl()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         try
         {
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            return new Uri(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port}/"));
+            return new Uri(string.Create(CultureInfo.InvariantCulture, $"http://{_loopbackHost}:{port}/"));
         }
         finally
         {
@@ -112,7 +126,7 @@ internal sealed class ServerLauncher : IHostLauncher
         if (string.IsNullOrEmpty(built.Path))
             return new HostRun(null, -1, "", $"{id} has no path in the manifest");
         string path = Path.GetFullPath(Path.IsPathRooted(built.Path) ? built.Path : Path.Combine(_repoRoot, built.Path));
-        if (!File.Exists(path))
+        if (!File.Exists(path) && !Directory.Exists(path))
             return new HostRun(null, -1, "", $"{id} executable not found: {path}");
 
         using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
