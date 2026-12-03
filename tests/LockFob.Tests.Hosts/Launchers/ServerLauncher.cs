@@ -115,6 +115,23 @@ internal sealed class ServerLauncher : IHostLauncher
         if (!File.Exists(path))
             return new HostRun(null, -1, "", $"{id} executable not found: {path}");
 
+        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        watchdog.CancelAfter(_timeout);
+        // A server that exits before it is ready most likely lost the race for its free port: retry once on a new one.
+        (HostRun? run, string? firstAttempt) = await RunAttemptAsync(entry, path, null, watchdog, ct).ConfigureAwait(false);
+        if (run is null)
+            (run, _) = await RunAttemptAsync(entry, path, firstAttempt, watchdog, ct).ConfigureAwait(false);
+        return run!;
+    }
+
+    /// <summary>
+    /// Starts the server once and drives it. Returns no run (and why) when the server exited before it became ready
+    /// and <paramref name="firstAttempt"/> is null, so that the caller may retry once.
+    /// </summary>
+    private async Task<(HostRun? Run, string? NotReady)> RunAttemptAsync(HostEntry entry, string path, string? firstAttempt,
+        CancellationTokenSource watchdog, CancellationToken ct)
+    {
+        string id = entry.Id;
         Uri baseUrl = FreeLoopbackUrl();
         ProcessStartInfo psi = _start(entry, path, baseUrl, _extraEnvironment);
         var tail = new OutputTail(ProcessLauncher.TailLines);
@@ -127,14 +144,12 @@ internal sealed class ServerLauncher : IHostLauncher
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
-            return new HostRun(null, -1, "", $"{id} could not be started ({psi.FileName}): {ex.Message}");
+            return (new HostRun(null, -1, "", $"{id} could not be started ({psi.FileName}): {ex.Message}"), null);
         }
         LastProcessId = process.Id;
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
-        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        watchdog.CancelAfter(_timeout);
         using var handler = new SocketsHttpHandler { MaxConnectionsPerServer = 1024, UseProxy = false };
         using var http = new HttpClient(handler) { BaseAddress = baseUrl, Timeout = Timeout.InfiniteTimeSpan };
         try
@@ -142,10 +157,14 @@ internal sealed class ServerLauncher : IHostLauncher
             string? notReady = await WaitReadyAsync(http, process, watchdog.Token).ConfigureAwait(false);
             if (notReady is not null)
             {
-                int code = process.HasExited ? process.ExitCode : -1;
+                bool exited = process.HasExited;
+                int code = exited ? process.ExitCode : -1;
                 ProcessTree.Kill(process);
+                if (exited && firstAttempt is null)
+                    return (null, notReady);
                 string t = tail.ToString();
-                return new HostRun(null, code, t, $"{id} {notReady}. Output tail:\n{t}");
+                string retried = firstAttempt is null ? "" : $" (retried once on a new port; first attempt: {firstAttempt})";
+                return (new HostRun(null, code, t, $"{id} {notReady}{retried}. Output tail:\n{t}"), null);
             }
 
             var driver = new ServerContractDriver(http, entry);
@@ -185,15 +204,15 @@ internal sealed class ServerLauncher : IHostLauncher
             if (stopProblem is not null)
                 problems.Add(stopProblem);
             string? failure = problems.Count == 0 ? null : string.Join("\n", problems) + "\nOutput tail:\n" + output;
-            return new HostRun(report, exitCode, output, failure);
+            return (new HostRun(report, exitCode, output, failure), null);
         }
         catch (OperationCanceledException) when (watchdog.IsCancellationRequested)
         {
             ProcessTree.Kill(process);
             ct.ThrowIfCancellationRequested();
             string t = tail.ToString();
-            return new HostRun(null, -1, t, string.Create(CultureInfo.InvariantCulture,
-                $"{id} timed out after {_timeout.TotalSeconds:0.###} s; process tree killed. Output tail:\n{t}"));
+            return (new HostRun(null, -1, t, string.Create(CultureInfo.InvariantCulture,
+                $"{id} timed out after {_timeout.TotalSeconds:0.###} s; process tree killed. Output tail:\n{t}")), null);
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidDataException or IOException)
         {
@@ -201,8 +220,8 @@ internal sealed class ServerLauncher : IHostLauncher
             ProcessTree.Kill(process);
             int code = process.HasExited ? process.ExitCode : -1;
             string t = tail.ToString();
-            return new HostRun(null, code, t, string.Create(CultureInfo.InvariantCulture,
-                $"{id} server request failed ({ex.GetType().Name}: {ex.Message}); exit code {code}. Output tail:\n{t}"));
+            return (new HostRun(null, code, t, string.Create(CultureInfo.InvariantCulture,
+                $"{id} server request failed ({ex.GetType().Name}: {ex.Message}); exit code {code}. Output tail:\n{t}")), null);
         }
         finally
         {

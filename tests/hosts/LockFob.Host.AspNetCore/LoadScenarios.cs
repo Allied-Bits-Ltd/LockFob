@@ -22,6 +22,7 @@ internal abstract class LoadScenario(string name)
     private int _expected = -1;
     private int _completed;
     private int _ended;
+    private int _contended;
     private bool _finished;
 
     public string Name => name;
@@ -119,9 +120,33 @@ internal abstract class LoadScenario(string name)
             Name = Name,
             Status = problems.Count == 0 ? ScenarioStatus.Passed : ScenarioStatus.Failed,
             DurationMs = elapsed.TotalMilliseconds,
-            Message = problems.Count == 0 ? null : string.Join("; ", problems),
+            Message = JoinMessage(problems.Count == 0 ? null : string.Join("; ", problems), Note),
         };
     }
+
+    /// <summary>Informational note added to the scenario message (passed or failed); null for none.</summary>
+    protected virtual string? Note => null;
+
+    /// <summary>Acquisitions whose lock wait was still pending when returned (see <see cref="CountContention{T}"/>).</summary>
+    protected int Contended => Volatile.Read(ref _contended);
+
+    /// <summary>Counts a lock wait that was not completed when returned: structural evidence of contention.</summary>
+    protected ValueTask<T> CountContention<T>(ValueTask<T> wait)
+    {
+        if (!wait.IsCompleted)
+            Interlocked.Increment(ref _contended);
+        return wait;
+    }
+
+    /// <summary>Fails the scenario when no acquisition had to wait: it would then prove nothing about contention.</summary>
+    protected void ExpectContention(List<string> problems)
+    {
+        if (Contended == 0)
+            problems.Add("no contention observed (every lock wait completed synchronously)");
+    }
+
+    private static string? JoinMessage(string? problems, string? note) =>
+        problems is null ? note : note is null ? problems : problems + "; " + note;
 
     protected virtual void OnBegin()
     {
@@ -164,7 +189,7 @@ internal sealed class KeyedBurst(string name) : LoadScenario(name)
     {
         int slot = i % Keys;
         string key = "user" + slot.ToString(CultureInfo.InvariantCulture);
-        using (await _lock.LockAsync(key, context.RequestAborted).ConfigureAwait(false))
+        using (await CountContention(_lock.LockAsync(key, context.RequestAborted)).ConfigureAwait(false))
         {
             ExpectContext(i, context, accessor);
             Expect(Interlocked.Increment(ref _inside[slot]) == 1, $"request {i}: two holders of {key}");
@@ -175,8 +200,11 @@ internal sealed class KeyedBurst(string name) : LoadScenario(name)
         }
     }
 
+    protected override string? Note => string.Create(CultureInfo.InvariantCulture, $"contended acquisitions: {Contended}");
+
     protected override void OnFinish(List<string> problems)
     {
+        ExpectContention(problems);
         for (int k = 0; k < Keys; k++)
         {
             string key = "user" + k.ToString(CultureInfo.InvariantCulture);
@@ -205,7 +233,7 @@ internal sealed class ReaderWriterBurst(string name) : LoadScenario(name)
     {
         if (i % 10 == 0)
         {
-            using (await _lock.WriteLockAsync(context.RequestAborted).ConfigureAwait(false))
+            using (await CountContention(_lock.WriteLockAsync(context.RequestAborted)).ConfigureAwait(false))
             {
                 ExpectContext(i, context, accessor);
                 Expect(Interlocked.Increment(ref _writers) == 1, $"request {i}: two writers inside");
@@ -219,7 +247,7 @@ internal sealed class ReaderWriterBurst(string name) : LoadScenario(name)
         }
         else
         {
-            using (await _lock.ReadLockAsync(context.RequestAborted).ConfigureAwait(false))
+            using (await CountContention(_lock.ReadLockAsync(context.RequestAborted)).ConfigureAwait(false))
             {
                 ExpectContext(i, context, accessor);
                 Interlocked.Increment(ref _readers);
@@ -232,8 +260,11 @@ internal sealed class ReaderWriterBurst(string name) : LoadScenario(name)
         }
     }
 
+    protected override string? Note => string.Create(CultureInfo.InvariantCulture, $"contended acquisitions: {Contended}");
+
     protected override void OnFinish(List<string> problems)
     {
+        ExpectContention(problems);
         if (_lock.IsReadHeld || _lock.IsWriteHeld || _lock.CurrentReadCount != 0)
             problems.Add("the lock is held at the end");
         if (_lock.TryWriteLock(out AsyncReaderWriterLock.WriteReleaser w))
@@ -245,7 +276,8 @@ internal sealed class ReaderWriterBurst(string name) : LoadScenario(name)
 
 /// <summary>
 /// With ThreadPool.SetMinThreads(2, 2), even requests block their thread (Thread.Sleep(20)) while odd requests
-/// contend on one AsyncLock. Previous minimums are restored at finish.
+/// contend on one AsyncLock. Previous minimums are restored at finish. The peak thread-pool queue length and thread
+/// count seen by the requests are reported in the message as evidence of starvation (not asserted).
 /// </summary>
 internal sealed class StarvedPool(string name) : LoadScenario(name)
 {
@@ -253,6 +285,8 @@ internal sealed class StarvedPool(string name) : LoadScenario(name)
     private int _inside;
     private int _savedWorker = -1;
     private int _savedIo = -1;
+    private long _peakPending;
+    private int _peakThreads;
 
     protected override void OnBegin()
     {
@@ -260,16 +294,21 @@ internal sealed class StarvedPool(string name) : LoadScenario(name)
         Expect(ThreadPool.SetMinThreads(2, 2), "ThreadPool.SetMinThreads(2, 2) returned false");
     }
 
+    protected override string? Note => string.Create(CultureInfo.InvariantCulture,
+        $"contended acquisitions: {Contended}; peak ThreadPool.PendingWorkItemCount: {Interlocked.Read(ref _peakPending)}; peak ThreadPool.ThreadCount: {Volatile.Read(ref _peakThreads)}");
+
     protected override async Task BurstAsync(int i, HttpContext context, IHttpContextAccessor accessor)
     {
+        SamplePool();
         if (i % 2 == 0)
         {
             // Deliberately blocks a pool thread: the point of the scenario.
             Thread.Sleep(20);
             return;
         }
-        using (await _lock.LockAsync(context.RequestAborted).ConfigureAwait(false))
+        using (await CountContention(_lock.LockAsync(context.RequestAborted)).ConfigureAwait(false))
         {
+            SamplePool();
             ExpectContext(i, context, accessor);
             Expect(Interlocked.Increment(ref _inside) == 1, $"request {i}: two holders inside");
             await Task.Yield();
@@ -279,8 +318,31 @@ internal sealed class StarvedPool(string name) : LoadScenario(name)
         }
     }
 
+    private void SamplePool()
+    {
+        long pending = ThreadPool.PendingWorkItemCount;
+        long seen = Interlocked.Read(ref _peakPending);
+        while (pending > seen)
+        {
+            long prior = Interlocked.CompareExchange(ref _peakPending, pending, seen);
+            if (prior == seen)
+                break;
+            seen = prior;
+        }
+        int threads = ThreadPool.ThreadCount;
+        int seenThreads = Volatile.Read(ref _peakThreads);
+        while (threads > seenThreads)
+        {
+            int prior = Interlocked.CompareExchange(ref _peakThreads, threads, seenThreads);
+            if (prior == seenThreads)
+                break;
+            seenThreads = prior;
+        }
+    }
+
     protected override void OnFinish(List<string> problems)
     {
+        ExpectContention(problems);
         if (_savedWorker >= 0 && !ThreadPool.SetMinThreads(_savedWorker, _savedIo))
             problems.Add("could not restore the thread-pool minimums");
         if (_lock.IsHeld)
@@ -309,8 +371,10 @@ internal sealed class AbortedRequests(string name) : LoadScenario(name)
 
     protected override void OnBegin()
     {
-        Expect(_lock.TryLock(out _holder), "the holder could not take the lock");
-        Volatile.Write(ref _holderTaken, 1);
+        if (_lock.TryLock(out _holder))
+            Volatile.Write(ref _holderTaken, 1);
+        else
+            Error("the holder could not take the lock");
     }
 
     public void Release()

@@ -145,6 +145,7 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
         Assert.Equal(2, run.ExitCode);
         Assert.NotNull(run.Failure);
         Assert.StartsWith("AspNetCore/default exited with code 2 before it became ready", run.Failure);
+        Assert.Contains("retried once on a new port", run.Failure, StringComparison.Ordinal);
         Assert.Contains("Usage", run.Failure, StringComparison.Ordinal);
         Assert.Contains(run.Failure, Expectations.Verify(entry, run));
     }
