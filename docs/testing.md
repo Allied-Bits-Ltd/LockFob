@@ -7,7 +7,7 @@ correctness; this page says what each one does and what it does not. Results per
 Run the main suite from the repository root (on Windows it runs `net10.0` and `net481`, elsewhere `net10.0` only):
 
 ```
-dotnet test tests/LockFob.Tests -c Release
+dotnet test --project tests/LockFob.Tests -c Release
 ```
 
 ## Layers
@@ -163,11 +163,11 @@ scheduling-order coverage the other suites do not have. Treat it as a bug-finder
 
 **Re-running the library-mutation check.** In `src/LockFob/Internal/MutexState.cs`, line 84 (`ReleaseLocked`),
 replace `grantedToken = HolderToken = NextToken();` with `grantedToken = NextToken(); HolderToken = 0;`, run
-`dotnet test tests/LockFob.Coyote -c Release`. Expected: `Mutex_ForkJoin_NoOverlap` and `Keyed_CancelVsGrant_NoLeak`
+`dotnet test --project tests/LockFob.Coyote -c Release`. Expected: `Mutex_ForkJoin_NoOverlap` and `Keyed_CancelVsGrant_NoLeak`
 fail (verified; the mutex test fails on the first schedule). Revert with `git checkout` afterwards; never commit it.
 
 **Contributor notes.**
-- The project is net10.0-only and is run per project (`dotnet test tests/LockFob.Coyote -c Release`), not via a
+- The project is net10.0-only and is run per project (`dotnet test --project tests/LockFob.Coyote -c Release`), not via a
   solution-wide `-f net481`. Building it (including `dotnet build LockFob.slnx`) runs `dotnet tool restore` from the
   repo root, then `dotnet coyote rewrite`, so no manual restore is needed on a fresh clone.
 - The Coyote CLI (`dotnet-tools.json`, `rollForward: false`) targets .NET 8 and needs a .NET 8 runtime installed.
