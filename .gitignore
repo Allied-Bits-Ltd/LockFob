@@ -10,3 +10,5 @@ TestResults/
 artifacts/
 build/*.snk
 build/LockFob.publickey.props
+/docs/_site/
+/docs/api/
