@@ -159,7 +159,7 @@ internal sealed class BrowserLauncher : IHostLauncher
         watchdog.CancelAfter(_timeout);
         var reported = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         WebApplication app = CreateServer(root, reported);
-        string profile = Path.Combine(Path.GetTempPath(), "lockfob-browser-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Combine(ProfileRoot(browser.Value.Executable), "lockfob-browser-" + Guid.NewGuid().ToString("N"));
         var tail = new OutputTail(ProcessLauncher.TailLines);
         try
         {
@@ -275,6 +275,53 @@ internal sealed class BrowserLauncher : IHostLauncher
             DefaultContentType = "application/octet-stream",
         });
         return app;
+    }
+
+    /// <summary>
+    /// Where the temporary profile goes: the temp directory, except for a snap-packaged browser on Linux (e.g. Ubuntu's
+    /// Firefox, where /usr/bin/firefox is a wrapper script for /snap/bin/firefox). A snap has a private /tmp and may
+    /// not read hidden directories of the home folder, so its profile goes to the snap's own ~/snap/&lt;name&gt;/common;
+    /// otherwise the browser exits with "Could not find profile folder".
+    /// </summary>
+    internal static string ProfileRoot(string executable)
+    {
+        string? snap = OperatingSystem.IsLinux() ? SnapName(executable) : null;
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (snap is null || string.IsNullOrEmpty(home))
+            return Path.GetTempPath();
+        string root = Path.Combine(home, "snap", snap, "common");
+        Directory.CreateDirectory(root);
+        return root;
+    }
+
+    /// <summary>The snap name if <paramref name="executable"/> is /snap/bin/&lt;name&gt; or a small script that runs it.</summary>
+    internal static string? SnapName(string executable)
+    {
+        const string SnapBin = "/snap/bin/";
+        if (executable.StartsWith(SnapBin, StringComparison.Ordinal))
+            return Path.GetFileName(executable);
+        try
+        {
+            var info = new FileInfo(executable);
+            if (!info.Exists || info.Length > 64 * 1024)
+                return null;
+            using var reader = new StreamReader(executable);
+            char[] head = new char[2];
+            if (reader.Read(head, 0, 2) != 2 || head[0] != '#' || head[1] != '!')
+                return null;
+            string text = reader.ReadToEnd();
+            int at = text.IndexOf(SnapBin, StringComparison.Ordinal);
+            if (at < 0)
+                return null;
+            int start = at + SnapBin.Length, end = start;
+            while (end < text.Length && (char.IsLetterOrDigit(text[end]) || text[end] is '-' or '_'))
+                end++;
+            return end > start ? text[start..end] : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static ProcessStartInfo StartInfo(BrowserKind kind, string executable, string profile, Uri url)
