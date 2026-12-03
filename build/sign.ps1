@@ -3,77 +3,120 @@
   Code-signs LockFob release artifacts. Does nothing (and succeeds) when no certificate is configured.
 
 .DESCRIPTION
-  Release flow:
-    dotnet build src/LockFob -c Release
-    pwsh build/sign.ps1 -Stage Assemblies                  # Authenticode-signs LockFob.dll (every TFM)
-    dotnet pack src/LockFob -c Release --no-build -o artifacts
-    pwsh build/sign.ps1 -Stage Packages -Artifacts artifacts  # 'dotnet nuget sign' on .nupkg / .snupkg
-  (-Stage All, the default, runs both stages in one call for pipelines that already packed.)
+  Only certificates in the Windows certificate store (CurrentUser\My or LocalMachine\My) are supported, selected by
+  thumbprint. The script never handles passwords or key material. Other signing setups (PFX, HSM, Azure Trusted
+  Signing / Key Vault) are owner decisions that are still pending; they must never pass secrets on command lines.
 
-  Certificate access comes only from the signing environment, never from this repository. Configure ONE of:
-    LOCKFOB_SIGN_CERT_THUMBPRINT   SHA-256 (nuget) / SHA-1 (Authenticode) fingerprint of a certificate in the
-                                   current user's or machine's certificate store (preferred: key never touches disk)
-    LOCKFOB_SIGN_PFX_PATH          path to a .pfx, with the password in LOCKFOB_SIGN_PFX_PASSWORD
-  Optional: LOCKFOB_SIGN_TIMESTAMP_URL (RFC 3161 server; default http://timestamp.digicert.com).
-  The script never prints certificate paths' contents, passwords or fingerprints.
+  Environment:
+    LOCKFOB_SIGN_CERT_THUMBPRINT   SHA-1 or SHA-256 thumbprint of the signing certificate (spaces allowed)
+    LOCKFOB_SIGN_TIMESTAMP_URL     optional RFC 3161 server (default http://timestamp.digicert.com)
 
-.PARAMETER Artifacts   Directory holding the .nupkg/.snupkg files (default: artifacts).
-.PARAMETER BinDir      Directory holding LockFob build output per TFM (default: src/LockFob/bin/Release).
-.PARAMETER Stage       Assemblies, Packages or All.
+  Stages:
+    Assemblies  Authenticode-signs every LockFob.dll under -BinDir.
+    Packages    'dotnet nuget sign' on every .nupkg/.snupkg in -Artifacts, then verifies the NuGet signatures and that
+                each lib/*/LockFob.dll inside the .nupkg carries a valid Authenticode signature.
+    All         Assemblies -> 'dotnet pack --no-build' (packs the signed bin copies) -> Packages.
+
+.PARAMETER SelfTest  Checks the composed command-line arguments without a certificate or executing anything.
 #>
 [CmdletBinding()]
 param(
     [string]$Artifacts = 'artifacts',
+    [string]$Project = (Join-Path (Join-Path $PSScriptRoot '..') 'src/LockFob/LockFob.csproj'),
     [string]$BinDir = (Join-Path (Join-Path $PSScriptRoot '..') 'src/LockFob/bin/Release'),
-    [ValidateSet('Assemblies', 'Packages', 'All')][string]$Stage = 'All'
+    [ValidateSet('Assemblies', 'Packages', 'All')][string]$Stage = 'All',
+    [switch]$SelfTest
 )
 $ErrorActionPreference = 'Stop'
 
-$thumb = $env:LOCKFOB_SIGN_CERT_THUMBPRINT
-$pfx = $env:LOCKFOB_SIGN_PFX_PATH
-if ([string]::IsNullOrWhiteSpace($thumb) -and [string]::IsNullOrWhiteSpace($pfx)) {
-    Write-Host 'signing skipped: no certificate configured (set LOCKFOB_SIGN_CERT_THUMBPRINT or LOCKFOB_SIGN_PFX_PATH).'
+function Get-NuGetSignArguments([string]$PackagePath, [string]$Sha256Fingerprint, [string]$Timestamp) {
+    return @('nuget', 'sign', $PackagePath, '--certificate-fingerprint', $Sha256Fingerprint,
+        '--certificate-store-name', 'My', '--timestamper', $Timestamp, '--overwrite')
+}
+function Get-PackArguments([string]$ProjectPath, [string]$OutputDir) {
+    return @('pack', $ProjectPath, '-c', 'Release', '--no-build', '-o', $OutputDir)
+}
+
+if ($SelfTest) {
+    $a = Get-NuGetSignArguments 'p.nupkg' 'ABCD' 'http://ts'
+    if (($a -join ' ') -ne 'nuget sign p.nupkg --certificate-fingerprint ABCD --certificate-store-name My --timestamper http://ts --overwrite') { throw "nuget sign args wrong: $($a -join ' ')" }
+    $p = Get-PackArguments 'x.csproj' 'out'
+    if (($p -join ' ') -ne 'pack x.csproj -c Release --no-build -o out') { throw "pack args wrong: $($p -join ' ')" }
+    if (($a -join ' ') -match 'password|pfx') { throw 'secrets in args' }
+    Write-Host 'sign.ps1 self-test passed.'
     exit 0
 }
+
+$thumb = $env:LOCKFOB_SIGN_CERT_THUMBPRINT
+if ([string]::IsNullOrWhiteSpace($thumb)) {
+    Write-Host 'signing skipped: no certificate configured (set LOCKFOB_SIGN_CERT_THUMBPRINT to a certificate-store thumbprint).'
+    exit 0
+}
+if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) { throw 'Signing requires Windows (certificate store, Authenticode).' }
 $timestamp = if ($env:LOCKFOB_SIGN_TIMESTAMP_URL) { $env:LOCKFOB_SIGN_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
 
 function Get-SigningCertificate {
-    if (-not [string]::IsNullOrWhiteSpace($pfx)) {
-        $secure = if ($env:LOCKFOB_SIGN_PFX_PASSWORD) { ConvertTo-SecureString $env:LOCKFOB_SIGN_PFX_PASSWORD -AsPlainText -Force } else { New-Object System.Security.SecureString }
-        return New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($pfx, $secure)
-    }
+    $wanted = ($thumb -replace '[\s:]', '').ToUpperInvariant()
     foreach ($store in 'Cert:\CurrentUser\My', 'Cert:\LocalMachine\My') {
-        $c = Get-ChildItem $store -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $thumb.Replace(' ', '').ToUpperInvariant() } | Select-Object -First 1
-        if ($c) { return $c }
+        foreach ($c in (Get-ChildItem $store -ErrorAction SilentlyContinue)) {
+            $sha1 = $c.GetCertHashString().ToUpperInvariant()
+            $sha256 = $c.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256).ToUpperInvariant()
+            if ($wanted -eq $sha1 -or $wanted -eq $sha256) { return $c }
+        }
     }
     throw 'The configured certificate thumbprint was not found in the certificate stores.'
 }
 
-if ($Stage -in 'Assemblies', 'All') {
-    if (-not $IsWindows -and $PSVersionTable.PSEdition -eq 'Core') { throw 'Authenticode signing of assemblies requires Windows.' }
-    $cert = Get-SigningCertificate
-    $dlls = Get-ChildItem -Path $BinDir -Recurse -Filter 'LockFob.dll'
-    if (-not $dlls) { throw "No LockFob.dll found under '$BinDir'. Build in Release first." }
+function Invoke-Dotnet([string[]]$DotnetArgs) {
+    $out = & dotnet @DotnetArgs 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $out | ForEach-Object { Write-Host $_ }
+        throw "dotnet $($DotnetArgs[0]) $($DotnetArgs[1]) failed (exit $LASTEXITCODE)."
+    }
+}
+
+function Assert-PackagedAssembliesSigned([System.IO.FileInfo]$nupkg) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $work = Join-Path ([System.IO.Path]::GetTempPath()) ('lockfob-sign-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($nupkg.FullName, $work)
+        $dlls = @(Get-ChildItem -Path (Join-Path $work 'lib') -Recurse -Filter 'LockFob.dll')
+        if ($dlls.Count -eq 0) { throw "No lib/*/LockFob.dll in $($nupkg.Name)." }
+        foreach ($d in $dlls) {
+            $s = Get-AuthenticodeSignature -FilePath $d.FullName
+            if ($s.Status -ne 'Valid') { throw "Packaged $($d.Directory.Name)/LockFob.dll has no valid Authenticode signature ($($s.Status))." }
+        }
+        Write-Host "Packaged assemblies in $($nupkg.Name) carry valid Authenticode signatures."
+    } finally { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
+}
+
+function Sign-Assemblies($cert) {
+    $dlls = @(Get-ChildItem -Path $BinDir -Recurse -Filter 'LockFob.dll')
+    if ($dlls.Count -eq 0) { throw "No LockFob.dll found under '$BinDir'. Build in Release first." }
     foreach ($dll in $dlls) {
         $r = Set-AuthenticodeSignature -FilePath $dll.FullName -Certificate $cert -HashAlgorithm SHA256 -TimestampServer $timestamp
-        if ($r.Status -ne 'Valid') { throw "Authenticode signing failed for $($dll.Directory.Name)\$($dll.Name): $($r.Status)" }
+        if ($r.Status -ne 'Valid') { throw "Authenticode signing failed for $($dll.Directory.Name)/$($dll.Name): $($r.Status) $($r.StatusMessage)" }
         Write-Host "Authenticode-signed $($dll.Directory.Name)/$($dll.Name)"
     }
 }
 
-if ($Stage -in 'Packages', 'All') {
-    $packages = Get-ChildItem -Path $Artifacts -Include '*.nupkg', '*.snupkg' -Recurse -File
-    if (-not $packages) { throw "No .nupkg/.snupkg found in '$Artifacts'." }
+function Sign-Packages($cert) {
+    $sha256 = $cert.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256)
+    $packages = @(Get-ChildItem -Path $Artifacts -Recurse -File | Where-Object { $_.Extension -in '.nupkg', '.snupkg' })
+    if ($packages.Count -eq 0) { throw "No .nupkg/.snupkg found in '$Artifacts'." }
     foreach ($p in $packages) {
-        $signArgs = @('nuget', 'sign', $p.FullName, '--timestamper', $timestamp, '--overwrite')
-        if (-not [string]::IsNullOrWhiteSpace($pfx)) {
-            $signArgs += @('--certificate-path', $pfx)
-            if ($env:LOCKFOB_SIGN_PFX_PASSWORD) { $signArgs += @('--certificate-password', $env:LOCKFOB_SIGN_PFX_PASSWORD) }
-        } else {
-            $signArgs += @('--certificate-fingerprint', $thumb.Replace(' ', ''))
-        }
-        & dotnet @args | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "dotnet nuget sign failed for $($p.Name) (exit $LASTEXITCODE)." }
-        Write-Host "Package-signed $($p.Name)"
+        Invoke-Dotnet (Get-NuGetSignArguments $p.FullName $sha256 $timestamp)
+        Invoke-Dotnet @('nuget', 'verify', '--signatures', $p.FullName)
+        Write-Host "Package-signed and verified $($p.Name)"
+        if ($p.Extension -eq '.nupkg') { Assert-PackagedAssembliesSigned $p }
     }
+}
+
+$cert = Get-SigningCertificate
+if ($Stage -eq 'Assemblies') { Sign-Assemblies $cert }
+elseif ($Stage -eq 'Packages') { Sign-Packages $cert }
+else {
+    Sign-Assemblies $cert
+    Invoke-Dotnet (Get-PackArguments $Project $Artifacts)
+    Sign-Packages $cert
 }

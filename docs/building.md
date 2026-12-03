@@ -29,7 +29,7 @@ signatures at load, so the Coyote tests run unaffected; the rewritten copy is ne
 ```
 dotnet build LockFob.slnx -c Release
 dotnet pack src/LockFob -c Release -o artifacts
-pwsh build/verify-package.ps1 -Artifacts artifacts
+pwsh build/verify-package.ps1 -Artifacts artifacts [-ExpectedPublicKeyToken <token>]
 ```
 
 `verify-package.ps1` checks the nuspec (license `Apache-2.0`, copyright, README, repository, dependency groups: none
@@ -41,16 +41,22 @@ both `LockFob.dll` files are strong-named, and that neither contains `TestHooks.
 ## Code signing
 
 `build/sign.ps1` Authenticode-signs `LockFob.dll` (every TFM) and runs `dotnet nuget sign` on the `.nupkg` and
-`.snupkg`. The certificate comes only from the environment (`LOCKFOB_SIGN_CERT_THUMBPRINT`, or
-`LOCKFOB_SIGN_PFX_PATH` plus `LOCKFOB_SIGN_PFX_PASSWORD`; optional `LOCKFOB_SIGN_TIMESTAMP_URL`); nothing is stored in
-the repository. With nothing configured it prints "signing skipped" and exits 0, so unsigned builds still work.
+`.snupkg`, then runs `dotnet nuget verify --signatures` and checks that the assemblies inside the `.nupkg` carry a
+valid Authenticode signature. Only a certificate in the Windows certificate store (CurrentUser\My or
+LocalMachine\My) is supported, selected with `LOCKFOB_SIGN_CERT_THUMBPRINT` (SHA-1 or SHA-256; optional
+`LOCKFOB_SIGN_TIMESTAMP_URL`). The script never handles passwords or key material, and nothing is stored in the
+repository. With no thumbprint configured it prints "signing skipped" and exits 0, so unsigned builds still work.
+Other signing setups (PFX, HSM, Azure Trusted Signing / Key Vault) are owner decisions that are still pending, and
+must never pass secrets on command lines.
 
 ```
 dotnet build src/LockFob -c Release
-pwsh build/sign.ps1 -Stage Assemblies
-dotnet pack src/LockFob -c Release --no-build -o artifacts
-pwsh build/sign.ps1 -Stage Packages -Artifacts artifacts
+pwsh build/sign.ps1 -Artifacts artifacts          # -Stage All: sign assemblies, pack --no-build, sign packages
 ```
+
+`-Stage Assemblies` and `-Stage Packages` run the halves separately; `-SelfTest` checks the composed command lines
+without a certificate. `dotnet pack --no-build` packs the `bin/` copies of `LockFob.dll` (verified), so the signed
+assemblies are what ends up in the package.
 
 ## Native AOT smoke app
 

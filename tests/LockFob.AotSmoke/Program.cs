@@ -51,9 +51,13 @@ try
     // AsyncReaderWriterLock: readers, writer, upgradeable read with upgrade and downgrade.
     var rw = new AsyncReaderWriterLock();
     var r1 = await rw.ReadLockAsync();
-    var r2 = await rw.ReadLockAsync();
-    try { Check(rw.CurrentReadCount == 2, "reader count"); }
-    finally { r2.Dispose(); r1.Dispose(); }
+    try
+    {
+        var r2 = await rw.ReadLockAsync();
+        try { Check(rw.CurrentReadCount == 2, "reader count"); }
+        finally { r2.Dispose(); }
+    }
+    finally { r1.Dispose(); }
 
     var w = await rw.WriteLockAsync();
     AsyncReaderWriterLock.ReadReleaser dg = default;
@@ -63,6 +67,7 @@ try
         dg = w.DowngradeToRead();
         Check(rw.IsReadHeld && !rw.IsWriteHeld, "downgraded to read");
     }
+    // The write releaser was consumed by DowngradeToRead; disposing it again is a deliberate no-op check.
     finally { dg.Dispose(); w.Dispose(); }
 
     var up = await rw.UpgradeableReadLockAsync();
