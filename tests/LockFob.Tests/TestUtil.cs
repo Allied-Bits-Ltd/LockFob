@@ -1,9 +1,7 @@
 // Copyright (c) Allied Bits Ltd.
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Reflection;
 
 namespace LockFob.Tests;
 
@@ -39,16 +37,5 @@ internal static class TestUtil
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// Reads the map entry for <paramref name="key"/> of a keyed lock (white-box: the map is private).
-    /// </summary>
-    internal static AsyncKeyedLock<TKey>.Entry? PeekEntry<TKey>(AsyncKeyedLock<TKey> l, TKey key)
-        where TKey : notnull
-    {
-        var field = typeof(AsyncKeyedLock<TKey>).GetField("_map", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var map = (ConcurrentDictionary<TKey, AsyncKeyedLock<TKey>.Entry>)field.GetValue(l)!;
-        return map.TryGetValue(key, out var entry) ? entry : null;
     }
 }

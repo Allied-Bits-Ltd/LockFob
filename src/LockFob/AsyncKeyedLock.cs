@@ -111,6 +111,12 @@ public sealed class AsyncKeyedLock<TKey>
         return new StateDump(sb.ToString(), anyGrantable);
     }
 
+    /// <summary>
+    /// Returns the entry currently mapped for <paramref name="key"/>, or <see langword="null"/>. White-box test
+    /// accessor (snapshot; the entry may be retired or replaced as soon as it is returned).
+    /// </summary>
+    internal Entry? PeekEntryForTesting(TKey key) => _map.TryGetValue(key, out Entry? entry) ? entry : null;
+
     /// <summary>Gets a value indicating whether <paramref name="key"/> is currently held.</summary>
     /// <param name="key">The key.</param>
     /// <returns><see langword="true"/> if some acquisition currently holds <paramref name="key"/>.</returns>

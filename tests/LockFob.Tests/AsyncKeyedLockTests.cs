@@ -263,13 +263,15 @@ public class AsyncKeyedLockTests
         Assert.Equal(0, l.Count);
     }
 
-    [Fact]
-    public async Task ComparerThrowsDuringReleaseRemoval_Swallowed_RetiredEntryNotJoinable()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ComparerThrowsDuringReleaseRemoval_Swallowed_RetiredEntryNotJoinable(bool tryWithZeroTimeout)
     {
         var comparer = new ArmedThrowingComparer();
         var l = new AsyncKeyedLock<string>(comparer);
         var r = await l.LockAsync("k");
-        var original = TestUtil.PeekEntry(l, "k");
+        var original = l.PeekEntryForTesting("k");
         Assert.NotNull(original);
 
         // The release retires the entry; removing it from the map calls the comparer, which throws. The
@@ -278,16 +280,18 @@ public class AsyncKeyedLockTests
         r.Dispose();
         Assert.False(comparer.ThrowOnNextCall);
         Assert.Equal(1, l.Count);
-        Assert.Same(original, TestUtil.PeekEntry(l, "k"));
+        Assert.Same(original, l.PeekEntryForTesting("k"));
         Assert.True(original!.Retired);
         Assert.False(l.IsHeld("k"));
 
-        // The next acquisition must not join the retired entry: it removes it and creates a fresh one.
-        var t = l.LockAsync("k");
+        // The next acquisition must not join the retired entry: it removes it and creates a fresh one. That holds
+        // for a zero-timeout try as well (it cleans up the leftover entry instead of failing on it).
+        var t = tryWithZeroTimeout ? l.TryLockAsync("k", TimeSpan.Zero) : l.LockAsync("k");
         Assert.True(t.IsCompletedSuccessfully);
         var again = await t;
+        Assert.True(again.IsAcquired);
         Assert.Equal(1, l.Count);
-        var fresh = TestUtil.PeekEntry(l, "k");
+        var fresh = l.PeekEntryForTesting("k");
         Assert.NotNull(fresh);
         Assert.NotSame(original, fresh);
         Assert.False(fresh!.Retired);

@@ -30,10 +30,13 @@ public class AsyncReaderWriterLockInterleavingTests
 
         using (var hook = HookScope.On(HookPoint.BeforeComplete, IsWaiterOf(reader), cts.Cancel))
         {
+            var abort = hook.Also(HookPoint.BeforeAbortComplete, _ => true, () => { });
+
             // The release has dequeued the (armed) reader and made it a holder when the token is canceled:
             // the cancellation callback finds it gone and does nothing, and the grant is delivered.
             w.Dispose();
             Assert.True(hook.Fired);
+            Assert.False(abort.Fired);
         }
 
         Assert.True(reader.IsCompletedSuccessfully);

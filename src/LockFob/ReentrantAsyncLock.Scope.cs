@@ -110,7 +110,7 @@ public sealed partial class ReentrantAsyncLock
 #else
             if (disposed)
             {
-                throw new ObjectDisposedException(nameof(Scope));
+                throw new ObjectDisposedException(typeof(Scope).FullName);
             }
 #endif
 
@@ -136,7 +136,7 @@ public sealed partial class ReentrantAsyncLock
         /// </remarks>
         /// <exception cref="ObjectDisposedException">
         /// <see cref="Dispose"/> has been called on this scope (even if its release is still deferred). Thrown
-        /// synchronously, after argument validation and before the cancellation check.
+        /// synchronously, before the cancellation check.
         /// </exception>
         /// <exception cref="OperationCanceledException">
         /// <paramref name="cancellationToken"/> was canceled before the child was acquired (also when it is

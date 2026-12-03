@@ -68,6 +68,7 @@ public class AsyncReaderWriterLockUpgradeTests
             using var wr = await l.WriteLockAsync();
             Interlocked.Increment(ref writersEntered);
             Interlocked.Increment(ref writersInside);
+            await Task.Yield();
             Interlocked.Decrement(ref writersInside);
         });
         Assert.True(await TestUtil.BecomesTrueWithin(() => l.QueuedCount == 1, TimeSpan.FromSeconds(30)));
@@ -85,6 +86,11 @@ public class AsyncReaderWriterLockUpgradeTests
         var w = await upgrade;
         Assert.True(w.IsAcquired);
         Assert.True(l.IsWriteHeld);
+
+        // Inside the upgraded section no plain writer is inside, across a yield as well.
+        Assert.Equal(0, Volatile.Read(ref writersInside));
+        await Task.Yield();
+        Assert.Equal(0, Volatile.Read(ref writersInside));
         Assert.Equal(0, Volatile.Read(ref writersEntered));
         Assert.Equal(0, l.CurrentReadCount);
 
@@ -446,12 +452,29 @@ public class AsyncReaderWriterLockUpgradeTests
     [Fact]
     public async Task UpgradeCreateTimerThrows_KeepsU_NothingPending()
     {
-        var l = new AsyncReaderWriterLock(new ThrowingTimeProvider());
+        var time = new ThrowingTimeProvider();
+        var l = new AsyncReaderWriterLock(time);
         var u = await l.UpgradeableReadLockAsync();
         var r = await l.ReadLockAsync();
 
+        // While the upgrade is pending (its timer is being created) every new request queues, even a compatible
+        // reader; withdrawing the failed upgrade must grant it.
+        Task<AsyncReaderWriterLock.ReadReleaser>? queuedReader = null;
+        int queuedAtThrow = -1;
+        time.BeforeThrow = () =>
+        {
+            queuedReader = l.ReadLockAsync().AsTask();
+            queuedAtThrow = l.QueuedCount;
+        };
+
         Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask(); });
         Assert.True(l.IsUpgradeableReadHeld);
+        Assert.Equal(1, queuedAtThrow);
+        Assert.NotNull(queuedReader);
+        Assert.True(await TestUtil.CompletesWithin(queuedReader!, TimeSpan.FromSeconds(30)));
+        (await queuedReader!).Dispose();
+        Assert.Equal(0, l.QueuedCount);
+        time.BeforeThrow = null;
 
         // Nothing left pending: a new reader enters, and once alone the U holder can upgrade.
         Assert.True(l.TryReadLock(out var r2));
@@ -511,10 +534,71 @@ public class AsyncReaderWriterLockUpgradeTests
         u.Dispose();
     }
 
-    /// <summary>A time provider whose <c>CreateTimer</c> always throws.</summary>
+    /// <summary>
+    /// The upgradeable read acquisition is released (from inside the time provider) while its upgrade is being
+    /// armed, and then arming throws: the abandoned upgrade's task is faulted with ObjectDisposedException but never
+    /// handed out, and must not surface as an unobserved task exception.
+    /// </summary>
+    [Fact]
+    public void UpgradeArmThrowsAfterConcurrentUDispose_AbandonedUpgradeTaskObserved()
+    {
+        int unobserved = 0;
+        EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, e) =>
+        {
+            if (e.Exception.InnerExceptions.Any(x => x is ObjectDisposedException { Message: var m } && m.StartsWith(AbandonedMessage, StringComparison.Ordinal)))
+            {
+                Interlocked.Increment(ref unobserved);
+            }
+        };
+
+        TaskScheduler.UnobservedTaskException += handler;
+        try
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                RunAbandonedUpgradeScenario();
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= handler;
+        }
+
+        Assert.Equal(0, Volatile.Read(ref unobserved));
+    }
+
+    private const string AbandonedMessage = "The upgradeable read lock was released while its upgrade was pending.";
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void RunAbandonedUpgradeScenario()
+    {
+        var time = new ThrowingTimeProvider();
+        var l = new AsyncReaderWriterLock(time);
+        Assert.True(l.TryUpgradeableReadLock(out var u));
+        Assert.True(l.TryReadLock(out var r));
+        time.BeforeThrow = u.Dispose;
+
+        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask(); });
+        Assert.False(l.IsUpgradeableReadHeld);
+        r.Dispose();
+        Assert.False(l.IsReadHeld);
+        Assert.True(l.TryWriteLock(out var w));
+        w.Dispose();
+    }
+
+    /// <summary>A time provider whose <c>CreateTimer</c> always throws (after running <see cref="BeforeThrow"/>).</summary>
     private sealed class ThrowingTimeProvider : TimeProvider
     {
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+        public Action? BeforeThrow { get; set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            BeforeThrow?.Invoke();
             throw new InvalidOperationException("CreateTimer failed (test).");
+        }
     }
 }

@@ -44,4 +44,31 @@ public class HookScopeTests
         releaser.Dispose();
         Assert.False(l.IsHeld);
     }
+
+    [Fact]
+    public async Task Also_RulesAreIndependentAndSingleShot()
+    {
+        var l = new AsyncLock();
+        var holder = await l.LockAsync();
+        var w1 = l.LockAsync().AsTask();
+        var w2 = l.LockAsync().AsTask();
+
+        int completes = 0;
+        using (var hook = HookScope.On(HookPoint.BeforeComplete, _ => true, () => completes++))
+        {
+            var second = hook.Also(HookPoint.BeforeComplete, _ => true, () => completes += 10);
+            var never = hook.Also(HookPoint.BeforeAbortComplete, _ => true, () => { });
+
+            holder.Dispose();
+            (await w1).Dispose();
+            Assert.True(hook.Fired);
+            Assert.True(second.Fired);
+            Assert.False(never.Fired);
+        }
+
+        // Each rule ran once, on the first grant only.
+        Assert.Equal(11, completes);
+        (await w2).Dispose();
+        Assert.False(l.IsHeld);
+    }
 }

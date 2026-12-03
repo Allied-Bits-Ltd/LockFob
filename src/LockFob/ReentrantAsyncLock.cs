@@ -279,7 +279,7 @@ public sealed partial class ReentrantAsyncLock
 #else
         if (node.ReleaseRequested || node.Released)
         {
-            throw new ObjectDisposedException(nameof(Scope));
+            throw new ObjectDisposedException(typeof(Scope).FullName);
         }
 #endif
     }

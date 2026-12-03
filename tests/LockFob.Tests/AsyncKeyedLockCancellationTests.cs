@@ -65,7 +65,7 @@ public class AsyncKeyedLockCancellationTests
         Assert.Equal(Keys, l.Count);
         for (int k = 0; k < Keys; k++)
         {
-            Assert.Equal(1, TestUtil.PeekEntry(l, k)!.RefCount);
+            Assert.Equal(1, l.PeekEntryForTesting(k)!.RefCount);
             holders[k].Dispose();
         }
 
@@ -80,12 +80,12 @@ public class AsyncKeyedLockCancellationTests
     /// empties the map.
     /// </summary>
     [Fact]
-    public async Task CancelledLastWaiter_EntryRemovedBeforeExceptionObserved()
+    public async Task CancelledWaiter_ReferenceExitedBeforeExceptionObserved()
     {
         var l = new AsyncKeyedLock<string>();
         using var cts = new CancellationTokenSource();
         var holder = await l.LockAsync("k");
-        var entry = TestUtil.PeekEntry(l, "k")!;
+        var entry = l.PeekEntryForTesting("k")!;
         int countInCatch = -1;
         int refCountInCatch = -1;
 
@@ -180,7 +180,7 @@ public class AsyncKeyedLockCancellationTests
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => headA);
         Assert.False(nextA.IsCompleted);
-        Assert.Equal(2, TestUtil.PeekEntry(l, "a")!.RefCount);
+        Assert.Equal(2, l.PeekEntryForTesting("a")!.RefCount);
 
         holderA.Dispose();
         Assert.True(await TestUtil.CompletesWithin(nextA, s_generous));
@@ -207,11 +207,11 @@ public class AsyncKeyedLockCancellationTests
 
         var waiter = l.LockAsync("k", TimeSpan.FromSeconds(1)).AsTask();
         Assert.False(waiter.IsCompleted);
-        Assert.Equal(2, TestUtil.PeekEntry(l, "k")!.RefCount);
+        Assert.Equal(2, l.PeekEntryForTesting("k")!.RefCount);
 
         time.Advance(TimeSpan.FromSeconds(1));
         await Assert.ThrowsAsync<TimeoutException>(() => waiter);
-        Assert.Equal(1, TestUtil.PeekEntry(l, "k")!.RefCount);
+        Assert.Equal(1, l.PeekEntryForTesting("k")!.RefCount);
         Assert.True(l.IsHeld("k"));
 
         holder.Dispose();
@@ -235,7 +235,7 @@ public class AsyncKeyedLockCancellationTests
         Assert.False(r.IsAcquired);
         r.Dispose(); // no-op
         Assert.True(l.IsHeld("k"));
-        Assert.Equal(1, TestUtil.PeekEntry(l, "k")!.RefCount);
+        Assert.Equal(1, l.PeekEntryForTesting("k")!.RefCount);
 
         holder.Dispose();
         Assert.Equal(0, l.Count);
@@ -279,7 +279,7 @@ public class AsyncKeyedLockCancellationTests
         Assert.False((await tried).IsAcquired);
 
         Assert.Equal(1, l.Count);
-        Assert.Equal(1, TestUtil.PeekEntry(l, "k")!.RefCount);
+        Assert.Equal(1, l.PeekEntryForTesting("k")!.RefCount);
 
         holder.Dispose();
         Assert.Equal(0, l.Count);
@@ -354,7 +354,7 @@ public class AsyncKeyedLockCancellationTests
 
         Assert.Throws<NotSupportedException>(() => { _ = l.LockAsync("k", TimeSpan.FromSeconds(1)).AsTask(); });
         Assert.Throws<NotSupportedException>(() => { _ = l.TryLockAsync("k", TimeSpan.FromSeconds(1)).AsTask(); });
-        Assert.Equal(1, TestUtil.PeekEntry(l, "k")!.RefCount);
+        Assert.Equal(1, l.PeekEntryForTesting("k")!.RefCount);
 
         // No waiter was left queued: a waiter queued now is next in line.
         var next = l.LockAsync("k").AsTask();

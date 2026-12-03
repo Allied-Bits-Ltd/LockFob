@@ -1,6 +1,7 @@
 // Copyright (c) Allied Bits Ltd.
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 
+using Microsoft.Extensions.Time.Testing;
 using Scope = LockFob.ReentrantAsyncLock.Scope;
 
 // These tests choose their tokens deliberately (none, or a specific CTS): passing TestContext's token
@@ -144,7 +145,10 @@ public class ReentrantAsyncLockReleaseTests
 
         static void AssertRefusesNested(Scope scope, CancellationToken canceled)
         {
-            Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync().AsTask(); });
+            var ode = Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync().AsTask(); });
+
+            // Same ObjectName on every target (net10's ThrowIf uses the type's full name).
+            Assert.Equal(typeof(Scope).FullName, ode.ObjectName);
             Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync(TimeSpan.FromSeconds(1)).AsTask(); });
             Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync(TimeSpan.Zero).AsTask(); });
             Assert.Throws<ObjectDisposedException>(() => { _ = scope.TryLockNestedAsync(TimeSpan.FromSeconds(1)).AsTask(); });
@@ -171,7 +175,8 @@ public class ReentrantAsyncLockReleaseTests
         var parent = await l.LockAsync();
         var child = await parent.LockNestedAsync();
         parent.Dispose();
-        Assert.Throws<ObjectDisposedException>(parent.EnsureActive);
+        var ode = Assert.Throws<ObjectDisposedException>(parent.EnsureActive);
+        Assert.Equal(typeof(Scope).FullName, ode.ObjectName);
         child.EnsureActive();
         child.Dispose();
         Assert.Throws<ObjectDisposedException>(child.EnsureActive);
@@ -261,5 +266,111 @@ public class ReentrantAsyncLockReleaseTests
         Assert.False(l.IsHeld);
         Assert.True(l.TryLock(out var s));
         s.Dispose();
+    }
+
+    /// <summary>
+    /// A queued nested waiter of a release-requested scope that is cancelled (or times out) leaves without
+    /// completing the deferred release: the stranger stays blocked until the active child is disposed, and is then
+    /// granted.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReleaseRequestedScope_QueuedNestedWaiterAborted_StrangerWaitsForChild(bool timeout)
+    {
+        var time = new FakeTimeProvider();
+        var l = new ReentrantAsyncLock(time);
+        using var cts = new CancellationTokenSource();
+        var parent = await l.LockAsync();
+        var child = await parent.LockNestedAsync();
+        var nested = timeout
+            ? parent.LockNestedAsync(TimeSpan.FromSeconds(1)).AsTask()
+            : parent.LockNestedAsync(cts.Token).AsTask();
+        var stranger = l.LockAsync().AsTask();
+        parent.Dispose();
+        Assert.Equal(1, parent.QueuedCount);
+
+        Abort(timeout, time, cts);
+        await AssertAborted(nested, timeout);
+
+        Assert.Equal(0, parent.QueuedCount);
+        Assert.True(child.IsActive);
+        Assert.True(l.IsHeld);
+        Assert.False(await TestUtil.CompletesWithin(stranger, s_deadlockProbe));
+
+        child.Dispose();
+        Assert.True(await TestUtil.CompletesWithin(stranger, s_bound));
+        var s = await stranger;
+        Assert.True(s.IsActive);
+        s.Dispose();
+        Assert.False(l.IsHeld);
+    }
+
+    /// <summary>
+    /// As above, with the aborted waiter at the head of the release-requested scope's queue and another nested
+    /// waiter behind it: the one behind is still served (when the child is disposed) before the stranger.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReleaseRequestedScope_QueueHeadAborted_NextNestedWaiterThenStranger(bool timeout)
+    {
+        var time = new FakeTimeProvider();
+        var l = new ReentrantAsyncLock(time);
+        using var cts = new CancellationTokenSource();
+        var parent = await l.LockAsync();
+        var child = await parent.LockNestedAsync();
+        var head = timeout
+            ? parent.LockNestedAsync(TimeSpan.FromSeconds(1)).AsTask()
+            : parent.LockNestedAsync(cts.Token).AsTask();
+        var behind = parent.LockNestedAsync().AsTask();
+        var stranger = l.LockAsync().AsTask();
+        parent.Dispose();
+        Assert.Equal(2, parent.QueuedCount);
+
+        Abort(timeout, time, cts);
+        await AssertAborted(head, timeout);
+
+        Assert.Equal(1, parent.QueuedCount);
+        Assert.False(behind.IsCompleted);
+        Assert.False(stranger.IsCompleted);
+
+        child.Dispose();
+        Assert.True(await TestUtil.CompletesWithin(behind, s_bound));
+        var b = await behind;
+        Assert.True(b.IsActive);
+        Assert.False(await TestUtil.CompletesWithin(stranger, s_deadlockProbe));
+
+        b.Dispose();
+        Assert.True(await TestUtil.CompletesWithin(stranger, s_bound));
+        var s = await stranger;
+        Assert.True(s.IsActive);
+        s.Dispose();
+        Assert.False(l.IsHeld);
+    }
+
+    private static void Abort(bool timeout, FakeTimeProvider time, CancellationTokenSource cts)
+    {
+        if (timeout)
+        {
+            time.Advance(TimeSpan.FromSeconds(2));
+        }
+        else
+        {
+            cts.Cancel();
+        }
+    }
+
+    private static async Task AssertAborted(Task<Scope> aborted, bool timeout)
+    {
+        Assert.True(await TestUtil.CompletesWithin(aborted, s_bound));
+        if (timeout)
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() => aborted);
+        }
+        else
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => aborted);
+        }
     }
 }

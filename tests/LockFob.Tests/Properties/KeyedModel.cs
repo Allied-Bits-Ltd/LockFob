@@ -71,7 +71,7 @@ internal sealed class KeyedDriver : DriverBase
         {
             MutexModel m = _model.PerKey[key];
             ExpectEqual(m.Holder is not null, _lock.IsHeld(key), "IsHeld(" + key + ")");
-            AsyncKeyedLock<int>.Entry? entry = TestUtil.PeekEntry(_lock, key);
+            AsyncKeyedLock<int>.Entry? entry = _lock.PeekEntryForTesting(key);
             ExpectEqual(!m.IsIdle, entry is not null, "entry exists for key " + key);
             if (entry is not null)
             {

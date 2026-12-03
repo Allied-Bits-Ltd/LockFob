@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 
 using LockFob.Internal;
+using Microsoft.Extensions.Time.Testing;
 
 // These tests choose their tokens deliberately (none, or a specific CTS): passing TestContext's token
 // would change which path (armed or not) a wait takes.
@@ -127,6 +128,122 @@ public class UpgradeInterleavingTests
         Assert.True(l.IsWriteHeld);
         w2.Dispose();
         Assert.False(l.IsWriteHeld);
+    }
+
+    /// <summary>
+    /// A pending upgrade is withdrawn by cancellation (or its timeout); its upgradeable read holder is disposed
+    /// between the withdrawal and the completion. The upgrade fails with the abort's exception, the U is
+    /// released, and the queued upgradeable request it was blocking is granted.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpgradeAbortVsDisposeU_AbortWins_UReleasedQueueGranted(bool timeout)
+    {
+        var time = new FakeTimeProvider();
+        var l = new AsyncReaderWriterLock(time);
+        var u = await l.UpgradeableReadLockAsync();
+        var r = await l.ReadLockAsync();
+        using var cts = new CancellationTokenSource();
+
+        var upgrade = timeout ? u.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask() : u.UpgradeAsync(cts.Token).AsTask();
+        var u2 = l.UpgradeableReadLockAsync().AsTask();
+        Assert.Equal(1, l.QueuedCount);
+
+        int abortHits = 0;
+        using (var hook = HookScope.On(HookPoint.BeforeAbortComplete, IsWaiterOf(upgrade), u.Dispose))
+        {
+            _ = hook.Also(HookPoint.BeforeAbortComplete, s => { if (IsWaiterOf(upgrade)(s)) { abortHits++; } return false; }, () => { });
+
+            if (timeout)
+            {
+                time.Advance(TimeSpan.FromSeconds(2));
+            }
+            else
+            {
+                cts.Cancel();
+            }
+
+            Assert.True(hook.Fired);
+        }
+
+        Assert.Equal(1, abortHits);
+        Assert.True(upgrade.IsCompleted);
+        if (timeout)
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() => upgrade);
+        }
+        else
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => upgrade);
+        }
+
+        Assert.True(u2.IsCompletedSuccessfully);
+        var u2Releaser = await u2;
+        Assert.True(l.IsUpgradeableReadHeld);
+        Assert.False(l.IsWriteHeld);
+        Assert.Equal(2, l.CurrentReadCount);
+        Assert.Equal(0, l.QueuedCount);
+
+        u2Releaser.Dispose();
+        r.Dispose();
+        Assert.False(l.IsReadHeld);
+        Assert.True(l.TryWriteLock(out var w));
+        w.Dispose();
+    }
+
+    /// <summary>
+    /// The upgradeable read holder is disposed while its upgrade is pending; the cancellation (or timeout) of the
+    /// upgrade arrives while the abandonment is completing. The abandonment wins: the upgrade fails with
+    /// <see cref="ObjectDisposedException"/>, it is completed exactly once, and the abort does nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisposeUVsUpgradeAbort_AbandonmentWins_CompletedOnce(bool timeout)
+    {
+        var time = new FakeTimeProvider();
+        var l = new AsyncReaderWriterLock(time);
+        var u = await l.UpgradeableReadLockAsync();
+        var r = await l.ReadLockAsync();
+        using var cts = new CancellationTokenSource();
+
+        var upgrade = timeout ? u.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask() : u.UpgradeAsync(cts.Token).AsTask();
+        var queuedWriter = l.WriteLockAsync().AsTask();
+
+        int abortHits = 0;
+        using (var hook = HookScope.On(
+            HookPoint.BeforeAbortComplete,
+            IsWaiterOf(upgrade),
+            () =>
+            {
+                if (timeout)
+                {
+                    time.Advance(TimeSpan.FromSeconds(2));
+                }
+                else
+                {
+                    cts.Cancel();
+                }
+            }))
+        {
+            _ = hook.Also(HookPoint.BeforeAbortComplete, s => { if (IsWaiterOf(upgrade)(s)) { abortHits++; } return false; }, () => { });
+            u.Dispose();
+            Assert.True(hook.Fired);
+        }
+
+        Assert.Equal(1, abortHits);
+        Assert.True(upgrade.IsFaulted);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => upgrade);
+        Assert.False(l.IsUpgradeableReadHeld);
+        Assert.Equal(1, l.CurrentReadCount);
+        Assert.False(queuedWriter.IsCompleted);
+
+        r.Dispose();
+        Assert.True(queuedWriter.IsCompletedSuccessfully);
+        (await queuedWriter).Dispose();
+        Assert.False(l.IsWriteHeld);
+        Assert.Equal(0, l.QueuedCount);
     }
 
     private static Func<object?, bool> IsWaiterOf<T>(Task<T> task) =>

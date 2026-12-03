@@ -120,7 +120,7 @@ public class StateDumpTests
         var l = new AsyncKeyedLock<int>();
         Assert.True(l.TryLock(1, out var r));
         var waiting = l.LockAsync(1);
-        var entry = TestUtil.PeekEntry(l, 1)!;
+        var entry = l.PeekEntryForTesting(1)!;
         ulong token;
         lock (entry.State.Sync)
         {

@@ -53,6 +53,10 @@ public sealed partial class AsyncReaderWriterLock
     /// Tokens of the active plain read acquisitions (the upgradeable read holder is tracked separately in
     /// <see cref="_upgradeableToken"/>). Guarded by <see cref="_sync"/>.
     /// </summary>
+    /// <remarks>
+    /// The set never shrinks: its capacity stays at the peak number of concurrent plain readers for the lifetime
+    /// of the lock (a deliberate trade-off; trimming would cost a rehash on the release path).
+    /// </remarks>
     private readonly HashSet<ulong> _readTokens = [];
 
     /// <summary>Token of the active write acquisition; 0 when not write-held. Guarded by <see cref="_sync"/>.</summary>
@@ -614,6 +618,15 @@ public sealed partial class AsyncReaderWriterLock
                     static t => t.Result.Dispose(),
                     CancellationToken.None,
                     TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+
+                // A pending upgrade abandoned by a concurrent release of its upgradeable read acquisition is
+                // faulted (ObjectDisposedException), and nobody will ever see that task either: observe the
+                // exception so it is not reported as unobserved.
+                _ = waiter.Task.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                     TaskScheduler.Default);
             }
 

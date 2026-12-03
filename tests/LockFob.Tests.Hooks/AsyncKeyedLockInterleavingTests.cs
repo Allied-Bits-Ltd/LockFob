@@ -48,6 +48,9 @@ public class AsyncKeyedLockInterleavingTests
         Assert.True(r.IsAcquired);
         Assert.True(l.IsHeld("k"));
         Assert.Equal(1, l.Count);
+        var entryAfterAcquire = l.PeekEntryForTesting("k");
+        Assert.NotNull(entryAfterAcquire);
+        Assert.NotSame(joined, entryAfterAcquire);
 
         r.Dispose();
         Assert.Equal(0, l.Count);
