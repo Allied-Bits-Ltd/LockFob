@@ -122,7 +122,10 @@ for c in pwsh "$HOME/.dotnet/tools/pwsh" /usr/local/bin/pwsh /opt/homebrew/bin/p
   if [ "$m" -ge 7 ]; then echo "PWSH=$p"; exit 0; fi
 done
 exit 1
-'@ -replace "`r", ''
+'@
+    # Piping a string to ssh appends a Windows newline (CR LF): end the script with LF so that its last command
+    # ("exit ...") is complete before that CR arrives, and drop any CR inside it.
+    $probe = ($probe -replace "`r", '') + "`n"
     $remotePwsh = $null
     $probeOut = @($probe | ssh @sshOpts $Target 'bash -s')
     if ($LASTEXITCODE -eq 0) {
@@ -199,6 +202,7 @@ tar -cf hosts-results.tar artifacts/hosts/manifest.json artifacts/hosts-results 
     # The probed path goes inside single quotes in the script: escape any single quote in it as '\''.
     $quotedPwsh = "$remotePwsh".Replace("'", "'\''")
     $remote = $remote.Replace('__PWSH__', $quotedPwsh).Replace('__RDIR__', $rdir).Replace('__SECS__', "$StressSeconds") -replace "`r", ''
+    $remote += "`n"   # see $probe above
     $summaryFile = Join-Path $logDir 'summary.txt'
     $remote | ssh @sshOpts $Target 'bash -s' 2>&1 | Tee-Object $summaryFile
     $sshRc = $LASTEXITCODE
