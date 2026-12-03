@@ -58,6 +58,10 @@ $AllowedSkips = @{
     'local-linux'   = @{
     }
     'local-macos'   = @{
+        # Applies only while the maccatalyst workload is missing (see the Maui Prerequisite). Evidence (macOS host,
+        # 2026-12-03): the SDK lives in a root-owned /usr/local/share/dotnet and `dotnet workload install
+        # maui-maccatalyst` fails with "Inadequate permissions. Run the command with elevated privileges."
+        'Maui/maccatalyst' = 'maui-maccatalyst workload not installed (installing it needs admin rights)'
     }
     'ci-windows'    = @{
         'ClassicAspNet/net481' = 'IIS Express not installed on hosted runner'
@@ -81,8 +85,8 @@ $AllowedSkips = @{
 # the site directory <dir>.
 # Kind 'wasm' is a Blazor WebAssembly app: the project is published to <dir> and the manifest path is the published
 # static site <dir>/<Output> (wwwroot), which the orchestrator serves and opens in a headless browser.
-# Prerequisite (optional) is a scriptblock returning $null when the host can be built and run here, else why not; such
-# a host is then skipped when allow-listed and fails otherwise.
+# Prerequisite (optional) is a scriptblock, called with the variant, returning $null when that variant can be built and
+# run here, else why not; such a variant is then skipped when allow-listed and fails otherwise.
 $HostBuilds = [ordered]@{
     'Console' = @{ Project = 'tests/hosts/LockFob.Host.Console/LockFob.Host.Console.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Console.dll' }
     'Aot'     = @{ Project = 'tests/LockFob.AotSmoke/LockFob.AotSmoke.csproj'; Kind = 'aot'; Output = 'LockFob.AotSmoke{exe}' }
@@ -104,7 +108,13 @@ $HostBuilds = [ordered]@{
     'Maui'     = @{ Project = 'tests/hosts/LockFob.Host.Maui/LockFob.Host.Maui.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Maui.exe'
                     Frameworks = @{ 'windows' = 'net10.0-windows10.0.19041.0'; 'maccatalyst' = 'net10.0-maccatalyst' }
                     Outputs = @{ 'maccatalyst' = 'LockFob.Host.Maui.app' }
-                    PublishArgs = @{ 'maccatalyst' = @('-p:CreatePackage=false') } }
+                    PublishArgs = @{ 'maccatalyst' = @('-p:CreatePackage=false') }
+                    Prerequisite = {
+                        param($variant)
+                        if ($variant -ne 'maccatalyst') { return $null }
+                        $workloads = (& dotnet workload list 2>$null) -join "`n"
+                        if ($workloads -match '(?m)^\s*(maui-maccatalyst|maccatalyst|maui)\s') { $null } else { 'maui-maccatalyst workload not installed' }
+                    } }
     'BlazorWasm' = @{ Project = 'tests/hosts/LockFob.Host.BlazorWasm/LockFob.Host.BlazorWasm.csproj'; Kind = 'wasm'; Output = 'wwwroot' }
 }
 # ---------------------------------------------------------------------------------------------------------------
@@ -213,7 +223,7 @@ foreach ($id in $expected) {
     $hostName, $variant = $id -split '/', 2
     if ($onlyHosts.Count -gt 0 -and $onlyHosts -notcontains $hostName) { continue }
     $hasPrerequisite = $HostBuilds.Contains($hostName) -and $HostBuilds[$hostName].Contains('Prerequisite')
-    $missing = if ($hasPrerequisite) { & $HostBuilds[$hostName].Prerequisite } else { $null }
+    $missing = if ($hasPrerequisite) { & $HostBuilds[$hostName].Prerequisite $variant } else { $null }
     if ($skips.Contains($id) -and (-not $hasPrerequisite -or $missing)) {
         Write-Host "==> $id : skipped ($($skips[$id]))"
         $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = 'skipped'; path = $null; reason = $skips[$id] })
