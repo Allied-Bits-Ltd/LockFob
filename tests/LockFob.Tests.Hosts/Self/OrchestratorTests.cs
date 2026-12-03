@@ -117,10 +117,10 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     [Fact]
     public void UnimplementedLauncher_FailsClearly()
     {
-        HostEntry entry = ConsoleDefault with { Launcher = LauncherKind.MacApp };
+        HostEntry entry = ConsoleDefault with { Launcher = (LauncherKind)999 };
         NotSupportedException ex = Assert.Throws<NotSupportedException>(() => HostRunCache.CreateLauncher(entry, console.RepoRoot));
         Assert.Contains("Console/default", ex.Message);
-        Assert.Contains("MacApp", ex.Message);
+        Assert.Contains("999", ex.Message);
     }
 
     [Fact]

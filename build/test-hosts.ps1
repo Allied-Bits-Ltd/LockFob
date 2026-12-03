@@ -6,7 +6,7 @@
   Builds the LockFob host applications, writes artifacts/hosts/manifest.json and runs the host orchestrator tests.
 .DESCRIPTION
   For the selected environment, builds or publishes every expected host variant to artifacts/hosts/<Host>/<Variant>/
-  (Console variants share one build; WinForms/Wpf build one target framework per variant; ClassicAspNet is a site
+  (Console variants share one build; WinForms/Wpf/Maui build one target framework per variant; ClassicAspNet is a site
   directory served by IIS Express; BlazorWasm is a published wwwroot opened in a headless browser), records each as
   built, failed (with reason) or skipped (allow-listed, with reason) in the manifest, then runs `dotnet test --project tests/LockFob.Tests.Hosts -c <Configuration>`.
   The manifest is written even when some builds failed; those rows then fail in the tests.
@@ -34,14 +34,15 @@ $ErrorActionPreference = 'Stop'
 # ("no supported browser found"), unless an environment allow-lists the skip below.
 $portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default', 'Worker/default', 'AspNetCore/default',
     'BlazorWasm/default')
-$windowsOnly = @('WinForms/net10', 'WinForms/net481', 'Wpf/net10', 'Wpf/net481', 'ClassicAspNet/net481')
+$windowsOnly = @('WinForms/net10', 'WinForms/net481', 'Wpf/net10', 'Wpf/net481', 'ClassicAspNet/net481', 'Maui/windows')
+$macOnly = @('Maui/maccatalyst')
 $ExpectedHosts = @{
     'local-windows' = $portable + $windowsOnly
     'local-linux'   = $portable
-    'local-macos'   = $portable
+    'local-macos'   = $portable + $macOnly
     'ci-windows'    = $portable + $windowsOnly
     'ci-linux'      = $portable
-    'ci-macos'      = $portable
+    'ci-macos'      = $portable + $macOnly
 }
 
 # Allow-listed skips per environment: 'Host/Variant' = 'reason'. A skipped row is written to the manifest with the
@@ -67,7 +68,8 @@ $AllowedSkips = @{
 # How each host is built. Kind: 'publish' (framework-dependent, shared by all variants) or 'aot' (Native AOT for the
 # current RID). Output is the file name inside the output directory; '{exe}' expands to '.exe' on Windows.
 # Frameworks (optional) maps each variant to the target framework published for it: such hosts are built once per
-# variant, into artifacts/hosts/<Host>/<Variant>/, instead of sharing one build.
+# variant, into artifacts/hosts/<Host>/<Variant>/, instead of sharing one build. Outputs (optional) maps a variant to
+# its own Output, and PublishArgs (optional) maps a variant to extra `dotnet publish` arguments.
 # Kind 'site' is a classic ASP.NET site: the project is published into <dir>/bin, its generated <Output>.config
 # (Web.config plus binding redirects) becomes <dir>/Web.config, SiteFiles are copied to <dir>, and the manifest path is
 # the site directory <dir>.
@@ -91,6 +93,12 @@ $HostBuilds = [ordered]@{
                              if ($IsWindows -and (Test-Path (Join-Path $env:ProgramFiles 'IIS Express/iisexpress.exe'))) { $null }
                              else { 'IIS Express not installed' }
                          } }
+    # Maui/windows is an unpackaged WinUI exe carrying the Windows App SDK; Maui/maccatalyst is an .app bundle (no .pkg)
+    # that MacAppLauncher starts with `open`.
+    'Maui'     = @{ Project = 'tests/hosts/LockFob.Host.Maui/LockFob.Host.Maui.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Maui.exe'
+                    Frameworks = @{ 'windows' = 'net10.0-windows10.0.19041.0'; 'maccatalyst' = 'net10.0-maccatalyst' }
+                    Outputs = @{ 'maccatalyst' = 'LockFob.Host.Maui.app' }
+                    PublishArgs = @{ 'maccatalyst' = @('-p:CreatePackage=false') } }
     'BlazorWasm' = @{ Project = 'tests/hosts/LockFob.Host.BlazorWasm/LockFob.Host.BlazorWasm.csproj'; Kind = 'wasm'; Output = 'wwwroot' }
 }
 # ---------------------------------------------------------------------------------------------------------------
@@ -119,11 +127,13 @@ function Get-Rid {
     return "$os-$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())"
 }
 
-function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [string]$framework) {
+function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [string]$framework, [string]$variant) {
     if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
     $project = Join-Path $root $spec.Project
     $exe = if ($IsWindows) { '.exe' } else { '' }
-    $output = Join-Path $outDir ($spec.Output -replace '\{exe\}', $exe)
+    $outputName = if ($spec.Contains('Outputs') -and $spec.Outputs.Contains($variant)) { $spec.Outputs[$variant] } else { $spec.Output }
+    $output = Join-Path $outDir ($outputName -replace '\{exe\}', $exe)
+    $extraArgs = if ($spec.Contains('PublishArgs') -and $spec.PublishArgs.Contains($variant)) { @($spec.PublishArgs[$variant]) } else { @() }
     $savedPath = $env:PATH
     try {
         if ($spec.Kind -eq 'aot') {
@@ -145,7 +155,7 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
         }
         elseif ($framework) {
             Write-Host "==> $name : dotnet publish ($framework) -> $outDir"
-            & dotnet publish $project -c $Configuration -f $framework -o $outDir --nologo | Out-Host
+            & dotnet publish $project -c $Configuration -f $framework -o $outDir --nologo @extraArgs | Out-Host
         }
         else {
             Write-Host "==> $name : dotnet publish -> $outDir"
@@ -228,7 +238,7 @@ foreach ($id in $expected) {
                 $results[$buildKey] = @{ Status = 'failed'; Path = $null; Reason = "no target framework for variant $variant in test-hosts.ps1" }
             }
             else {
-                $results[$buildKey] = Invoke-HostBuild $hostName $spec (Join-Path $hostsDir "$hostName/$variant") $framework
+                $results[$buildKey] = Invoke-HostBuild $hostName $spec (Join-Path $hostsDir "$hostName/$variant") $framework $variant
             }
         }
         catch {

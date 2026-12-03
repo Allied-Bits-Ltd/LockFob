@@ -50,15 +50,19 @@ internal static class HostCatalog
 
     private static readonly OSPlatform[] Windows = [OSPlatform.Windows];
 
+    private static readonly OSPlatform[] MacOS = [OSPlatform.OSX];
+
     private const string WinFormsContext = "System.Windows.Forms.WindowsFormsSynchronizationContext";
     private const string WpfContext = "System.Windows.Threading.DispatcherSynchronizationContext";
+    private const string MauiWindowsContext = "Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext";
+    private const string MauiMacCatalystContext = "UIKit.UIKitSynchronizationContext";
     private const string AspNetContext = "System.Web.AspNetSynchronizationContext";
     private const string NetCoreTarget = ".NETCoreApp,Version=v10.0";
     private const string NetStandardTarget = ".NETStandard,Version=v2.0";
 
     private static string[] Common(params string[] own) => [.. CommonScenarios.Names, .. own];
 
-    /// <summary>Scenarios of the desktop UI hosts (UiScenarios in tests/hosts/Shared).</summary>
+    /// <summary>Scenarios of the UI hosts (UiScenarios in tests/hosts/Shared).</summary>
     private static string[] Ui() => Common("Ui.TimerKeepsTicking", "Ui.BackgroundReleaseResumesOnUi", "Ui.HoldAcrossUiAwaits");
 
     private static readonly HostEntry[] s_all =
@@ -78,6 +82,8 @@ internal static class HostCatalog
         new("ClassicAspNet", "net481", Windows, AspNetContext,
             Common("Classic.KeyedBurst", "Classic.ReaderWriterBurst", "Classic.AbortedRequests"),
             LibraryTarget(NetStandardTarget), LauncherKind.IisExpress) { BurstRequests = 100 },
+        new("Maui", "windows", Windows, MauiWindowsContext, Ui(), NoExtraCheck, LauncherKind.Process),
+        new("Maui", "maccatalyst", MacOS, MauiMacCatalystContext, Ui(), NoExtraCheck, LauncherKind.MacApp),
         new("BlazorWasm", "default", null, null, Common(), BrowserCheck, LauncherKind.Browser),
     ];
 
