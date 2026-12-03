@@ -255,9 +255,10 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
     }
     if ($code -ne 0) { return @{ Status = 'failed'; Path = $null; Reason = "dotnet publish exited with code $code" } }
     if ($outputName -like '*.app' -and -not (Test-Path $output)) {
-        # A Mac Catalyst publish with CreatePackage=false leaves the .app bundle in the project's bin folder, not in -o.
+        # A Mac Catalyst publish with CreatePackage=false leaves the .app bundle in the project's bin folder, not in -o,
+        # and names it after ApplicationTitle (e.g. "LockFob MAUI host.app"); it is copied under the expected name.
         $built = Get-ChildItem -Path (Join-Path (Split-Path $project) "bin/$Configuration/$framework") -Recurse -Directory `
-                     -Filter $outputName -ErrorAction SilentlyContinue |
+                     -Filter '*.app' -ErrorAction SilentlyContinue |
                  Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
         if ($built) { Copy-Item -Recurse -Force $built.FullName $output }
     }
