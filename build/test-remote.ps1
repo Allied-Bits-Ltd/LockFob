@@ -8,7 +8,11 @@
   ~/lockfob-ci/<timestamp> on the host, then runs: dotnet test -c Release for LockFob.Tests, LockFob.Tests.Hooks and
   LockFob.Coyote, then LockFob.Stress --scenario all. Full logs are copied back to artifacts/platform-runs/<host>/
   and the remote work directory is deleted at the end.
-  Strong-name key: the local development key (build/LockFob.snk) is NOT copied to the host. If pwsh is installed on
+  PowerShell on the host is probed, not assumed on PATH: the first of `pwsh` on PATH, ~/.dotnet/tools/pwsh,
+  /usr/local/bin/pwsh, /opt/homebrew/bin/pwsh, /usr/local/microsoft/powershell/7/pwsh, then the preview builds
+  (`pwsh-preview` on PATH, /usr/local/bin/pwsh-preview, /usr/local/microsoft/powershell/7-preview/pwsh) that reports
+  major version 7 or later is used, and logged.
+  Strong-name key: the local development key (build/LockFob.snk) is NOT copied to the host. If PowerShell is found on
   the host, `pwsh build/new-key.ps1` generates a key there. Otherwise a throwaway key is generated locally by
   build/new-key.ps1 into a temporary directory and shipped (it is deleted locally and remotely at the end; it is
   not the local development key). -CopyLocalKey explicitly opts in to shipping the local development key instead.
@@ -48,7 +52,7 @@ $steps = @(
     @{ Name = 'stress'; Cmd = "dotnet run -c Release --project tests/LockFob.Stress -- --scenario all --seconds $StressSeconds" }
 )
 if ($Hosts) {
-    $steps = @(@{ Name = 'hosts'; Cmd = 'pwsh -NoProfile -File build/test-hosts.ps1 -KeepResults' })
+    $steps = @(@{ Name = 'hosts'; Cmd = '"$PWSH" -NoProfile -File build/test-hosts.ps1 -KeepResults' })
 }
 if ($SelfTest) {
     $Target = 'local'
@@ -107,15 +111,26 @@ try {
     git -C $root archive --format=tar -o (Join-Path $tmp 'src.tar') HEAD
     if ($LASTEXITCODE) { throw 'git archive failed' }
     # Strong-name key source: remote pwsh (nothing shipped) > throwaway key generated locally > -CopyLocalKey.
+    # Probe for PowerShell 7+: the non-interactive ssh PATH often lacks /usr/local/bin and similar directories.
+    $probe = @'
+for c in pwsh "$HOME/.dotnet/tools/pwsh" /usr/local/bin/pwsh /opt/homebrew/bin/pwsh /usr/local/microsoft/powershell/7/pwsh \
+         pwsh-preview /usr/local/bin/pwsh-preview /usr/local/microsoft/powershell/7-preview/pwsh; do
+  p=$(command -v "$c" 2>/dev/null) || continue
+  m=$("$p" -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.Major' 2>/dev/null | tr -d '\r')
+  case "$m" in ''|*[!0-9]*) continue ;; esac
+  if [ "$m" -ge 7 ]; then echo "PWSH=$p"; exit 0; fi
+done
+exit 1
+'@ -replace "`r", ''
+    $remotePwsh = $null
+    $probeOut = $probe | ssh @sshOpts $Target 'bash -s'
+    if ($LASTEXITCODE -eq 0 -and "$probeOut" -match 'PWSH=(\S+)') { $remotePwsh = $Matches[1] }
+    Write-Host "== remote PowerShell: $(if ($remotePwsh) { $remotePwsh } else { 'not found' })"
     $keyMode = 'remote'
     if ($CopyLocalKey) { $keyMode = 'copy-local' }
-    else {
-        ssh @sshOpts $Target 'command -v pwsh >/dev/null 2>&1'
-        if ($LASTEXITCODE -ne 0) { $keyMode = 'throwaway' }
-    }
-    if ($Hosts) {
-        ssh @sshOpts $Target 'command -v pwsh >/dev/null 2>&1'
-        if ($LASTEXITCODE -ne 0) { throw "pwsh (PowerShell 7) not found on $Target; -Hosts runs build/test-hosts.ps1 there." }
+    elseif (-not $remotePwsh) { $keyMode = 'throwaway' }
+    if ($Hosts -and -not $remotePwsh) {
+        throw "pwsh (PowerShell 7) not found on $Target; -Hosts runs build/test-hosts.ps1 there."
     }
     Write-Host "== strong-name key mode: $keyMode"
     # Relative names below: GNU tar and scp read "D:\..." as host:path.
@@ -144,8 +159,9 @@ set -u
 umask 077
 cd "$HOME/__RDIR__"
 chmod 700 .
+PWSH='__PWSH__'
 tar -xf src.tar && rm -f src.tar
-if [ -f keys.tar ]; then tar -xf keys.tar && rm -f keys.tar; else pwsh -NoProfile -File build/new-key.ps1 || exit 1; fi
+if [ -f keys.tar ]; then tar -xf keys.tar && rm -f keys.tar; else "$PWSH" -NoProfile -File build/new-key.ps1 || exit 1; fi
 chmod 600 build/LockFob.snk
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 COYOTE_CLI_TELEMETRY_OPTOUT=1
 echo "== env: $(uname -srm)"; (grep PRETTY_NAME /etc/os-release 2>/dev/null || sw_vers 2>/dev/null) || true
@@ -170,11 +186,11 @@ run stress dotnet run -c Release --project tests/LockFob.Stress -- --scenario al
 '@
     # Host-application tests; the manifest and results are packed for the fetch below whatever the outcome.
     $hostSteps = @'
-run hosts pwsh -NoProfile -File build/test-hosts.ps1 -KeepResults
+run hosts "$PWSH" -NoProfile -File build/test-hosts.ps1 -KeepResults
 tar -cf hosts-results.tar artifacts/hosts/manifest.json artifacts/hosts-results 2>/dev/null || true
 '@
     $remote = $remote.Replace('__STEPS__', $(if ($Hosts) { $hostSteps } else { $standardSteps }))
-    $remote = $remote.Replace('__RDIR__', $rdir).Replace('__SECS__', "$StressSeconds") -replace "`r", ''
+    $remote = $remote.Replace('__PWSH__', "$remotePwsh").Replace('__RDIR__', $rdir).Replace('__SECS__', "$StressSeconds") -replace "`r", ''
     $summaryFile = Join-Path $logDir 'summary.txt'
     $remote | ssh @sshOpts $Target 'bash -s' 2>&1 | Tee-Object $summaryFile
     $sshRc = $LASTEXITCODE
