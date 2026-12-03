@@ -57,10 +57,12 @@ public partial class CatalogTests
             string stamp = SourceStamp.Compute(root, inputs);
             Assert.Matches("^[0-9A-F]{64}$", stamp);
 
-            // Build output and hidden directories are not sources.
+            // Build output, hidden directories and dot files (such as an untracked .DS_Store) are not sources.
             Write(root, "src/LockFob/bin/Release/A.dll", "x");
             Write(root, "src/LockFob/Sub/obj/B.o", "x");
             Write(root, "src/LockFob/.vs/state", "x");
+            Write(root, "src/LockFob/.DS_Store", "x");
+            Write(root, "src/LockFob/Sub/.DS_Store", "x");
             Assert.Equal(stamp, SourceStamp.Compute(root, inputs));
 
             Write(root, "src/LockFob/Sub/B.cs", "class B { }");

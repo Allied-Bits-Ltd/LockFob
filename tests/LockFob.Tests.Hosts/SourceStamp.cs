@@ -11,8 +11,9 @@ namespace LockFob.Tests.Hosts;
 /// build/test-hosts.ps1 (Get-SourceStamp) computes the same value before it builds, writes it to each manifest row
 /// (<c>stamp</c>) and lists its inputs (<c>stampInputs</c>: repository-relative files and directories); the orchestrator
 /// recomputes it from those inputs. Algorithm (both sides must match): every existing input file, and every file under
-/// an input directory except in directories named <c>bin</c> or <c>obj</c> (any case) or starting with '.'; paths
-/// relative to the repository root with '/' separators, sorted ordinally; for each, the line
+/// an input directory except files whose names start with '.' (such as .DS_Store) and directories named <c>bin</c> or
+/// <c>obj</c> (any case) or starting with '.'; paths relative to the repository root with '/' separators, sorted
+/// ordinally; for each, the line
 /// <c>path:SHA256(content)</c> (uppercase hex) and '\n'; the stamp is the uppercase-hex SHA-256 of the UTF-8 text.
 /// </summary>
 internal static class SourceStamp
@@ -44,7 +45,11 @@ internal static class SourceStamp
     {
         string full = Path.Combine(repoRoot, rel);
         foreach (string f in Directory.GetFiles(full))
-            paths.Add(rel + "/" + Path.GetFileName(f));
+        {
+            string name = Path.GetFileName(f);
+            if (!name.StartsWith('.'))
+                paths.Add(rel + "/" + name);
+        }
         foreach (string d in Directory.GetDirectories(full))
         {
             string name = Path.GetFileName(d);

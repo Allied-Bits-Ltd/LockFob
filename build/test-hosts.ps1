@@ -150,11 +150,15 @@ function Get-Rid {
 }
 
 # Must match tests/LockFob.Tests.Hosts/SourceStamp.cs: every input file, and every file under an input directory except
-# in directories named bin or obj (any case) or starting with '.'; repository-relative '/' paths sorted ordinally; one
-# line "path:SHA256(content)" (uppercase hex) plus "\n" each; the stamp is the uppercase-hex SHA-256 of that UTF-8 text.
+# files whose names start with '.' (such as .DS_Store) and directories named bin or obj (any case) or starting with
+# '.'; repository-relative '/' paths sorted ordinally; one line "path:SHA256(content)" (uppercase hex) plus "\n" each;
+# the stamp is the uppercase-hex SHA-256 of that UTF-8 text.
 function Add-StampFiles([string]$rel, [System.Collections.Generic.List[string]]$paths) {
     $full = Join-Path $root $rel
-    foreach ($f in [IO.Directory]::GetFiles($full)) { $paths.Add("$rel/$([IO.Path]::GetFileName($f))") }
+    foreach ($f in [IO.Directory]::GetFiles($full)) {
+        $name = [IO.Path]::GetFileName($f)
+        if (-not $name.StartsWith('.')) { $paths.Add("$rel/$name") }
+    }
     foreach ($d in [IO.Directory]::GetDirectories($full)) {
         $name = [IO.Path]::GetFileName($d)
         if ($name -eq 'bin' -or $name -eq 'obj' -or $name.StartsWith('.')) { continue }
