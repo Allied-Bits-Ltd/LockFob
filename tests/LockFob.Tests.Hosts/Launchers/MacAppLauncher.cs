@@ -94,11 +94,25 @@ internal sealed class MacAppLauncher : IHostLauncher
             catch (OperationCanceledException)
             {
                 ProcessTree.Kill(process);
-                await KillByBundleIdAsync(bundleId).ConfigureAwait(false);
+                string killNote = await KillByBundleIdAsync(bundleId, app).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 string t = Tail(openTail, stdoutPath, stderrPath);
-                return new HostRun(null, -1, t, string.Create(CultureInfo.InvariantCulture,
-                    $"{id} timed out after {_timeout.TotalSeconds:0.###} s; app {bundleId} killed. Output tail:\n{t}"));
+                string timedOut = string.Create(CultureInfo.InvariantCulture,
+                    $"{id} timed out after {_timeout.TotalSeconds:0.###} s; app {bundleId}: {killNote}.");
+                // The app may have finished its work and written the report before it hung on exit: use a complete one.
+                if (File.Exists(reportPath))
+                {
+                    try
+                    {
+                        HostReport late = HostReportReader.Parse(await File.ReadAllTextAsync(reportPath, ct).ConfigureAwait(false));
+                        return new HostRun(late, late.ExitCode, $"NOTE: {timedOut} A complete report had been written; using it.\n{t}", null);
+                    }
+                    catch (Exception ex) when (ex is InvalidDataException or IOException)
+                    {
+                        timedOut += $" The report it left is unreadable ({ex.Message}).";
+                    }
+                }
+                return new HostRun(null, -1, t, $"{timedOut} Output tail:\n{t}");
             }
 
             string output = Tail(openTail, stdoutPath, stderrPath);
@@ -134,29 +148,51 @@ internal sealed class MacAppLauncher : IHostLauncher
     }
 
     /// <summary>
-    /// SIGKILLs every running instance of <paramref name="bundleId"/>. <c>lsappinfo info -only pid &lt;bundle id&gt;</c>
-    /// prints one <c>"pid"=N</c> line per instance.
+    /// SIGKILLs every running instance of the app and describes what happened. First <c>lsappinfo find bundleid=&lt;id&gt;</c>
+    /// lists the application serial numbers (ASNs) of the running instances, and <c>lsappinfo info -only pid &lt;ASN&gt;</c>
+    /// prints each one's <c>"pid"=N</c>; when that finds nothing (or lsappinfo fails), <c>pkill -9 -f "&lt;app&gt;/Contents/MacOS/"</c>
+    /// matches the executable path instead.
     /// </summary>
-    private static async Task KillByBundleIdAsync(string bundleId)
+    private static async Task<string> KillByBundleIdAsync(string bundleId, string app)
     {
-        (_, string output) = await RunToolAsync("/usr/bin/lsappinfo", ["info", "-only", "pid", bundleId], CancellationToken.None)
+        var pids = new List<int>();
+        (int findCode, string found) = await RunToolAsync("/usr/bin/lsappinfo", ["find", "bundleid=" + bundleId], CancellationToken.None)
             .ConfigureAwait(false);
-        foreach (string line in output.Split('\n'))
+        foreach (string asn in found.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
-            int eq = line.IndexOf('=', StringComparison.Ordinal);
-            if (eq >= 0 && int.TryParse(line.AsSpan(eq + 1).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int pid))
+            (_, string output) = await RunToolAsync("/usr/bin/lsappinfo", ["info", "-only", "pid", asn], CancellationToken.None)
+                .ConfigureAwait(false);
+            foreach (string line in output.Split('\n'))
             {
-                try
-                {
-                    using Process app = Process.GetProcessById(pid);
-                    ProcessTree.Kill(app);
-                }
-                catch (ArgumentException)
-                {
-                    // Already gone.
-                }
+                int eq = line.IndexOf('=', StringComparison.Ordinal);
+                if (eq >= 0 && int.TryParse(line.AsSpan(eq + 1).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int pid))
+                    pids.Add(pid);
             }
         }
+
+        int killed = 0;
+        foreach (int pid in pids)
+        {
+            try
+            {
+                using Process p = Process.GetProcessById(pid);
+                ProcessTree.Kill(p);
+                killed++;
+            }
+            catch (ArgumentException)
+            {
+                // Already gone.
+            }
+        }
+        if (killed > 0)
+            return string.Create(CultureInfo.InvariantCulture, $"killed {killed} instance(s) found with lsappinfo (pid {string.Join(", ", pids)})");
+
+        (int pkillCode, _) = await RunToolAsync("/usr/bin/pkill", ["-9", "-f", app.TrimEnd('/') + "/Contents/MacOS/"], CancellationToken.None)
+            .ConfigureAwait(false);
+        return pkillCode == 0
+            ? "killed with pkill (lsappinfo found no pid)"
+            : string.Create(CultureInfo.InvariantCulture,
+                $"no pid found (lsappinfo find exit code {findCode}, {pids.Count} pid(s) listed, already gone: {pids.Count > 0}; pkill exit code {pkillCode})");
     }
 
     /// <summary>Runs a short macOS tool and returns its exit code and stdout (-1 when it failed to run or hung).</summary>

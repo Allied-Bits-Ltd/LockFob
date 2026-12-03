@@ -75,8 +75,13 @@ public static class UiScenarios
                 {
                     // UI waiter i finds the lock free only when pool holder i gave it up early, i.e. faulted after
                     // acquiring (say, in its exclusion check): that fault is the root cause, so it surfaces first.
-                    await WaitAsync(pool[i], cancellationToken);
-                    env.AssertContext();
+                    // A pool holder that has not finished is still holding and waiting for uiQueued, which is only set
+                    // below, so awaiting it would hang: the UI fault is then the one to report.
+                    if (pool[i].IsCompleted)
+                    {
+                        env.AssertContext();
+                        await pool[i];
+                    }
                     await ui[i];
                 }
                 uiQueued.TrySetResult(true);
