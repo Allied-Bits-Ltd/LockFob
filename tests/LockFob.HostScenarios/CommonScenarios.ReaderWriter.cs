@@ -145,6 +145,106 @@ public static partial class CommonScenarios
         CheckClean(l);
     }
 
+    /// <summary>
+    /// Cross-thread release (see AsyncLock.CrossThreadRelease) for the reader/writer lock: a writer released on a
+    /// pool thread admits a batch of readers queued on the host context; a reader released on a pool thread admits a
+    /// queued upgrade, and then a queued writer. Every waiter must resume on the host context, never inside the
+    /// releasing <c>Dispose()</c>.
+    /// </summary>
+    private static async Task ReaderWriterCrossThreadReleaseAsync(ScenarioEnvironment env, CancellationToken cancellationToken)
+    {
+        var l = new AsyncReaderWriterLock();
+        int readers = 0;
+        int writers = 0;
+
+        // A writer releases a batch of queued readers.
+        AsyncReaderWriterLock.WriteReleaser writer = await l.WriteLockAsync();
+        env.AssertContext();
+        writers = 1;
+        Task reader1 = ReaderAsync();
+        Task reader2 = ReaderAsync();
+        Check.False(reader1.IsCompleted || reader2.IsCompleted, "readers queued behind the writer");
+        await ReleaseOnPoolAsync(() =>
+        {
+            Interlocked.Decrement(ref writers);
+            writer.Dispose();
+        });
+        env.AssertContext();
+        await Task.WhenAll(reader1, reader2);
+        env.AssertContext();
+
+        // A reader releases the queued upgrade of an upgradeable read.
+        AsyncReaderWriterLock.UpgradeableReadReleaser upgradeable = await l.UpgradeableReadLockAsync();
+        env.AssertContext();
+        AsyncReaderWriterLock.ReadReleaser read = await l.ReadLockAsync();
+        env.AssertContext();
+        readers = 1;
+        Task upgrade = UpgradeAsync();
+        Check.False(upgrade.IsCompleted, "upgrade waits for the reader");
+        await ReleaseOnPoolAsync(() =>
+        {
+            Interlocked.Decrement(ref readers);
+            read.Dispose();
+        });
+        env.AssertContext();
+        await upgrade;
+        env.AssertContext();
+        upgradeable.Dispose();
+
+        // A reader releases a queued writer.
+        read = await l.ReadLockAsync();
+        env.AssertContext();
+        readers = 1;
+        Task queuedWriter = WriterAsync();
+        Check.False(queuedWriter.IsCompleted, "writer waits for the reader");
+        await ReleaseOnPoolAsync(() =>
+        {
+            Interlocked.Decrement(ref readers);
+            read.Dispose();
+        });
+        env.AssertContext();
+        await queuedWriter;
+        env.AssertContext();
+        CheckClean(l);
+
+        async Task ReaderAsync()
+        {
+            using (AsyncReaderWriterLock.ReadReleaser r = await l.ReadLockAsync())
+            {
+                env.AssertContext();
+                Check.False(t_releaseInProgress, InlineResumption);
+                Check.True(r.IsAcquired, "queued reader acquired");
+                Check.Equal(0, Volatile.Read(ref writers), "writers while reading");
+            }
+        }
+
+        async Task UpgradeAsync()
+        {
+            using (AsyncReaderWriterLock.WriteReleaser w = await upgradeable.UpgradeAsync())
+            {
+                env.AssertContext();
+                Check.False(t_releaseInProgress, InlineResumption);
+                Check.True(w.IsAcquired, "queued upgrade acquired");
+                Check.Equal(0, Volatile.Read(ref readers), "readers while upgraded");
+                Check.Equal(1, Interlocked.Increment(ref writers), "writers inside the upgraded write lock");
+                Interlocked.Decrement(ref writers);
+            }
+        }
+
+        async Task WriterAsync()
+        {
+            using (AsyncReaderWriterLock.WriteReleaser w = await l.WriteLockAsync())
+            {
+                env.AssertContext();
+                Check.False(t_releaseInProgress, InlineResumption);
+                Check.True(w.IsAcquired, "queued writer acquired");
+                Check.Equal(0, Volatile.Read(ref readers), "readers while writing");
+                Check.Equal(1, Interlocked.Increment(ref writers), "writers inside the write lock");
+                Interlocked.Decrement(ref writers);
+            }
+        }
+    }
+
     private static void CheckClean(AsyncReaderWriterLock l)
     {
         Check.Equal(0, l.CurrentReadCount, "CurrentReadCount at the end");

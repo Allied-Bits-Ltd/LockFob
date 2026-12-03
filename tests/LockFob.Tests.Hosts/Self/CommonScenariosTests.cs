@@ -15,9 +15,9 @@ public class CommonScenariosTests
         Assert.Equal(
             [
                 "AsyncLock.Contention", "AsyncLock.CancelAndTimeout", "AsyncLock.CrossThreadRelease", "AsyncLock.TryLockWhileHeld",
-                "ReaderWriter.Mixed", "ReaderWriter.UpgradeDowngrade", "ReaderWriter.CancelAndTimeout",
-                "Keyed.Contention", "Keyed.CancelAndTimeout",
-                "Reentrant.Nesting", "Reentrant.CancelAndTimeout",
+                "ReaderWriter.Mixed", "ReaderWriter.UpgradeDowngrade", "ReaderWriter.CancelAndTimeout", "ReaderWriter.CrossThreadRelease",
+                "Keyed.Contention", "Keyed.CancelAndTimeout", "Keyed.CrossThreadRelease",
+                "Reentrant.Nesting", "Reentrant.CancelAndTimeout", "Reentrant.CrossThreadRelease",
             ],
             CommonScenarios.Names);
         Assert.Equal(CommonScenarios.Names, CommonScenarios.All.Select(s => s.Name));
@@ -43,10 +43,14 @@ public class CommonScenariosTests
         AssertAllPassed(r);
     }
 
-    [Fact]
-    public async Task CrossThreadRelease_DetectsInlineResumption()
+    [Theory]
+    [InlineData("AsyncLock.CrossThreadRelease")]
+    [InlineData("ReaderWriter.CrossThreadRelease")]
+    [InlineData("Keyed.CrossThreadRelease")]
+    [InlineData("Reentrant.CrossThreadRelease")]
+    public async Task CrossThreadRelease_DetectsInlineResumption(string name)
     {
-        IScenario[] scenario = [CommonScenarios.All.Single(s => s.Name == "AsyncLock.CrossThreadRelease")];
+        IScenario[] scenario = [CommonScenarios.All.Single(s => s.Name == name)];
 
         // A correct single-threaded context: the waiter resumes later, on the context's own thread.
         HostReport good = await SingleThreadedSynchronizationContext.Run(ctx =>

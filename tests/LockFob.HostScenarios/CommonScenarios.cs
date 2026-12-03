@@ -26,10 +26,13 @@ public static partial class CommonScenarios
         new Scenario("ReaderWriter.Mixed", ReaderWriterMixedAsync),
         new Scenario("ReaderWriter.UpgradeDowngrade", ReaderWriterUpgradeDowngradeAsync),
         new Scenario("ReaderWriter.CancelAndTimeout", ReaderWriterCancelAndTimeoutAsync),
+        new Scenario("ReaderWriter.CrossThreadRelease", ReaderWriterCrossThreadReleaseAsync),
         new Scenario("Keyed.Contention", KeyedContentionAsync),
         new Scenario("Keyed.CancelAndTimeout", KeyedCancelAndTimeoutAsync),
+        new Scenario("Keyed.CrossThreadRelease", KeyedCrossThreadReleaseAsync),
         new Scenario("Reentrant.Nesting", ReentrantNestingAsync),
         new Scenario("Reentrant.CancelAndTimeout", ReentrantCancelAndTimeoutAsync),
+        new Scenario("Reentrant.CrossThreadRelease", ReentrantCrossThreadReleaseAsync),
     ];
 
     private static readonly string[] s_names = Array.ConvertAll(s_all, s => s.Name);

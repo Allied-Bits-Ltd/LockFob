@@ -78,6 +78,43 @@ public static partial class CommonScenarios
         CheckClean(l, 2);
     }
 
+    /// <summary>
+    /// Cross-thread release (see AsyncLock.CrossThreadRelease) for the keyed lock: a waiter for a key, queued on the
+    /// host context and released on a pool thread, must resume on the host context, never inside the releasing
+    /// <c>Dispose()</c>.
+    /// </summary>
+    private static async Task KeyedCrossThreadReleaseAsync(ScenarioEnvironment env, CancellationToken cancellationToken)
+    {
+        var l = new AsyncKeyedLock<int>();
+        AsyncKeyedLock<int>.Releaser holder = await l.LockAsync(1);
+        env.AssertContext();
+        int inside = 1;
+
+        Task waiter = WaiterAsync();
+        Check.False(waiter.IsCompleted, "waiter queued behind the holder of the key");
+        await ReleaseOnPoolAsync(() =>
+        {
+            Interlocked.Decrement(ref inside);
+            holder.Dispose();
+        });
+        env.AssertContext();
+
+        await waiter;
+        env.AssertContext();
+        CheckClean(l, 1);
+
+        async Task WaiterAsync()
+        {
+            using (await l.LockAsync(1))
+            {
+                env.AssertContext();
+                Check.False(t_releaseInProgress, InlineResumption);
+                Check.Equal(1, Interlocked.Increment(ref inside), "holders of the key");
+                Interlocked.Decrement(ref inside);
+            }
+        }
+    }
+
     private static void CheckClean(AsyncKeyedLock<int> l, int key)
     {
         Check.Equal(0, l.Count, "keyed Count at the end");

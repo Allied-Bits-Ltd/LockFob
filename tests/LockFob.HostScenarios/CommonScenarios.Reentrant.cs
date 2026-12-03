@@ -89,6 +89,55 @@ public static partial class CommonScenarios
         CheckClean(l);
     }
 
+    /// <summary>
+    /// Cross-thread release (see AsyncLock.CrossThreadRelease) for the reentrant lock: a nested wait queued on the
+    /// host context is released when the active child scope is disposed on a pool thread, and a stranger's wait when
+    /// the top-level scope is. Each must resume on the host context, never inside the releasing <c>Dispose()</c>.
+    /// </summary>
+    private static async Task ReentrantCrossThreadReleaseAsync(ScenarioEnvironment env, CancellationToken cancellationToken)
+    {
+        var l = new ReentrantAsyncLock();
+        ReentrantAsyncLock.Scope parent = await l.LockAsync();
+        env.AssertContext();
+        ReentrantAsyncLock.Scope child = await parent.LockNestedAsync();
+        env.AssertContext();
+
+        Task nested = NestedAsync();
+        Check.False(nested.IsCompleted, "nested wait is pending while the child is active");
+        await ReleaseOnPoolAsync(child.Dispose);
+        env.AssertContext();
+        await nested;
+        env.AssertContext();
+
+        Task stranger = StrangerAsync();
+        Check.False(stranger.IsCompleted, "stranger waits while the lock is held");
+        await ReleaseOnPoolAsync(parent.Dispose);
+        env.AssertContext();
+        await stranger;
+        env.AssertContext();
+        CheckClean(l);
+
+        async Task NestedAsync()
+        {
+            using (ReentrantAsyncLock.Scope s = await parent.LockNestedAsync())
+            {
+                env.AssertContext();
+                Check.False(t_releaseInProgress, InlineResumption);
+                Check.True(s.IsActive, "nested scope active after the child ended");
+            }
+        }
+
+        async Task StrangerAsync()
+        {
+            using (ReentrantAsyncLock.Scope s = await l.LockAsync())
+            {
+                env.AssertContext();
+                Check.False(t_releaseInProgress, InlineResumption);
+                Check.True(s.IsActive, "stranger acquired after the top-level scope ended");
+            }
+        }
+    }
+
     private static void CheckClean(ReentrantAsyncLock l)
     {
         Check.False(l.IsHeld, "ReentrantAsyncLock released at the end");

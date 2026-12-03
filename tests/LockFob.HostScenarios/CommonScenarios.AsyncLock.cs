@@ -9,9 +9,29 @@ namespace LockFob.HostScenarios;
 
 public static partial class CommonScenarios
 {
-    /// <summary>True on a thread while it is inside the releasing <c>Dispose()</c> of the cross-thread scenario.</summary>
+    /// <summary>True on a thread while it is inside a releasing <c>Dispose()</c> of a cross-thread scenario.</summary>
     [ThreadStatic]
     private static bool t_releaseInProgress;
+
+    private const string InlineResumption = "waiter resumed inline on the releasing thread, before the releaser's Dispose() returned";
+
+    /// <summary>
+    /// Runs <paramref name="release"/> on a thread-pool thread with the release-in-progress marker set. On a
+    /// single-threaded environment Task.Run runs later on the same thread; awaiting it never blocks.
+    /// </summary>
+    private static Task ReleaseOnPoolAsync(Action release) =>
+        Task.Run(() =>
+        {
+            t_releaseInProgress = true;
+            try
+            {
+                release();
+            }
+            finally
+            {
+                t_releaseInProgress = false;
+            }
+        });
 
     private static async Task AsyncLockContentionAsync(ScenarioEnvironment env, CancellationToken cancellationToken)
     {
@@ -89,19 +109,10 @@ public static partial class CommonScenarios
         Task waiter = WaiterAsync();
         Check.False(waiter.IsCompleted, "waiter queued behind the holder");
 
-        // On a single-threaded environment Task.Run runs later on the same thread; awaiting it never blocks.
-        await Task.Run(() =>
+        await ReleaseOnPoolAsync(() =>
         {
             Interlocked.Decrement(ref inside);
-            t_releaseInProgress = true;
-            try
-            {
-                holder.Dispose();
-            }
-            finally
-            {
-                t_releaseInProgress = false;
-            }
+            holder.Dispose();
         });
         env.AssertContext();
 
@@ -114,8 +125,7 @@ public static partial class CommonScenarios
             using (await l.LockAsync())
             {
                 env.AssertContext();
-                Check.False(t_releaseInProgress,
-                    "waiter resumed inline on the releasing thread, before the releaser's Dispose() returned");
+                Check.False(t_releaseInProgress, InlineResumption);
                 Check.Equal(1, Interlocked.Increment(ref inside), "holders inside the lock");
                 Interlocked.Decrement(ref inside);
             }
