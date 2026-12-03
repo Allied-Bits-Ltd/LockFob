@@ -9,4 +9,7 @@
     <Project Path="tests/LockFob.Coyote/LockFob.Coyote.csproj" />
     <Project Path="tests/LockFob.Stress/LockFob.Stress.csproj" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/LockFob.Benchmarks/LockFob.Benchmarks.csproj" />
+  </Folder>
 </Solution>
