@@ -81,6 +81,7 @@ internal sealed class ServerState
                 IsBrowser = RuntimeFacts.IsBrowser,
                 IsMultithreaded = RuntimeFacts.IsMultithreaded,
                 LibraryTarget = RuntimeFacts.LibraryTarget,
+                DynamicCode = RuntimeFacts.IsDynamicCodeSupported,
                 ContextType = _contextType,
                 HarnessError = _harnessError,
             };

@@ -39,7 +39,7 @@ internal static class HostReportArchive
             return;
         try
         {
-            string? root = FindRepoRoot();
+            string? root = Manifest.FindRepoRoot();
             if (root is null)
                 return;
             string dir = Path.Combine(root, "artifacts", "hosts-results", "reports");
@@ -51,13 +51,4 @@ internal static class HostReportArchive
         }
     }
 
-    private static string? FindRepoRoot()
-    {
-        for (string? dir = AppContext.BaseDirectory; dir is not null; dir = Path.GetDirectoryName(dir))
-        {
-            if (File.Exists(Path.Combine(dir, "LockFob.slnx")))
-                return dir;
-        }
-        return null;
-    }
 }

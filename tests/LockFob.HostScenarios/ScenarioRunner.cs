@@ -32,6 +32,7 @@ public static class ScenarioRunner
             IsBrowser = RuntimeFacts.IsBrowser,
             IsMultithreaded = RuntimeFacts.IsMultithreaded,
             LibraryTarget = RuntimeFacts.LibraryTarget,
+            DynamicCode = RuntimeFacts.IsDynamicCodeSupported,
             ContextType = SynchronizationContext.Current?.GetType().FullName,
         };
 

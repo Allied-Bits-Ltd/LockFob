@@ -8,10 +8,16 @@ namespace LockFob.Tests.Hosts;
 /// <summary>One row of the manifest written by build/test-hosts.ps1.</summary>
 /// <param name="Status"><c>built</c>, <c>failed</c> or <c>skipped</c>.</param>
 /// <param name="Path">Built executable or dll, relative to the repo root (or absolute).</param>
-internal sealed record ManifestHost(string Host, string Variant, string Status, string? Path, string? Reason);
+/// <param name="Stamp">The <see cref="SourceStamp"/> of the sources the row was produced from (null in older manifests).</param>
+internal sealed record ManifestHost(string Host, string Variant, string Status, string? Path, string? Reason, string? Stamp = null);
 
-internal sealed record ManifestFile(int Schema, string Environment, IReadOnlyList<ManifestHost> Hosts)
+/// <param name="StampInputs">The files and directories hashed into each row's <see cref="ManifestHost.Stamp"/> (null in older manifests).</param>
+internal sealed record ManifestFile(int Schema, string Environment, IReadOnlyList<ManifestHost> Hosts, IReadOnlyList<string>? StampInputs = null)
 {
+    /// <summary>The current <see cref="SourceStamp"/> of the manifest's stamp inputs; a marker that matches no row when it lists none.</summary>
+    public string CurrentStamp(string repoRoot) =>
+        StampInputs is null ? "(the manifest lists no stamp inputs)" : SourceStamp.Compute(repoRoot, StampInputs);
+
     public ManifestHost? Find(string host, string variant)
     {
         foreach (ManifestHost h in Hosts)
@@ -61,9 +67,17 @@ internal static class Manifest
                     h.GetProperty("variant").GetString() ?? "",
                     h.GetProperty("status").GetString() ?? "",
                     Optional(h, "path"),
-                    Optional(h, "reason")));
+                    Optional(h, "reason"),
+                    Optional(h, "stamp")));
             }
-            return new ManifestFile(schema, root.GetProperty("environment").GetString() ?? "", hosts);
+            List<string>? stampInputs = null;
+            if (root.TryGetProperty("stampInputs", out JsonElement inputs) && inputs.ValueKind == JsonValueKind.Array)
+            {
+                stampInputs = [];
+                foreach (JsonElement i in inputs.EnumerateArray())
+                    stampInputs.Add(i.GetString() ?? "");
+            }
+            return new ManifestFile(schema, root.GetProperty("environment").GetString() ?? "", hosts, stampInputs);
         }
         catch (JsonException ex)
         {

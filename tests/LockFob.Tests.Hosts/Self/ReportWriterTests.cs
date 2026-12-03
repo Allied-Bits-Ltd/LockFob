@@ -19,6 +19,7 @@ public class ReportWriterTests
             IsBrowser = true,
             IsMultithreaded = false,
             LibraryTarget = ".NETStandard,Version=v2.0",
+            DynamicCode = false,
             ContextType = "System.Windows.Threading.DispatcherSynchronizationContext",
             HarnessError = "oops \"x\"",
             Scenarios =
@@ -39,6 +40,7 @@ public class ReportWriterTests
         Assert.Equal(report.IsBrowser, back.IsBrowser);
         Assert.Equal(report.IsMultithreaded, back.IsMultithreaded);
         Assert.Equal(report.LibraryTarget, back.LibraryTarget);
+        Assert.Equal(report.DynamicCode, back.DynamicCode);
         Assert.Equal(report.ContextType, back.ContextType);
         Assert.Equal(report.HarnessError, back.HarnessError);
         Assert.Equal(report.Scenarios.Count, back.Scenarios.Count);
@@ -49,6 +51,21 @@ public class ReportWriterTests
             Assert.Equal(report.Scenarios[i].DurationMs, back.Scenarios[i].DurationMs);
             Assert.Equal(report.Scenarios[i].Message, back.Scenarios[i].Message);
         }
+    }
+
+    [Fact]
+    public void DynamicCode_IsOptional()
+    {
+        Assert.True(HostReportReader.Parse(HostReportWriter.ToJson(new HostReport { DynamicCode = true })).DynamicCode);
+        Assert.Null(HostReportReader.Parse(HostReportWriter.ToJson(new HostReport())).DynamicCode);
+
+        // A schema 1 report written before dynamicCode existed is still read; the value is unknown.
+        HostReport old = HostReportReader.Parse("""
+            { "schema": 1, "host": "Console", "variant": "default", "framework": ".NET 10.0.0", "architecture": "X64",
+              "isBrowser": false, "isMultithreaded": true, "libraryTarget": ".NETCoreApp,Version=v10.0",
+              "contextType": null, "harnessError": null, "scenarios": [] }
+            """);
+        Assert.Null(old.DynamicCode);
     }
 
     [Fact]

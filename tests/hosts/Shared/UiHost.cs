@@ -136,6 +136,7 @@ internal sealed class UiHost
         IsBrowser = RuntimeFacts.IsBrowser,
         IsMultithreaded = RuntimeFacts.IsMultithreaded,
         LibraryTarget = RuntimeFacts.LibraryTarget,
+        DynamicCode = RuntimeFacts.IsDynamicCodeSupported,
         HarnessError = error,
     };
 }

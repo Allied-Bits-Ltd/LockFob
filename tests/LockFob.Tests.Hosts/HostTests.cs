@@ -20,7 +20,10 @@ internal static class HostDecision
 {
     public const string NotBuiltHint = "host apps not built; run build/test-hosts.ps1";
 
-    public static RowDecision Decide(HostEntry entry, ManifestFile? manifest)
+    public const string StaleHint = "host builds are stale; re-run build/test-hosts.ps1";
+
+    /// <param name="sourceStamp">The current <see cref="SourceStamp"/> of the repository.</param>
+    public static RowDecision Decide(HostEntry entry, ManifestFile? manifest, string sourceStamp)
     {
         if (manifest is null)
             return new(RowAction.Skip, NotBuiltHint, null);
@@ -29,6 +32,12 @@ internal static class HostDecision
         ManifestHost? built = manifest.Find(entry.Host, entry.Variant);
         if (built is null)
             return NotBuilt(entry, "missing from the manifest");
+        // Whatever its status: the row describes builds of sources that have changed since.
+        if (built.Stamp != sourceStamp)
+        {
+            string was = built.Stamp is null ? "no source stamp" : "source stamp " + built.Stamp;
+            return new(RowAction.Fail, $"{StaleHint} ({entry.Id} manifest row has {was}; the sources now hash to {sourceStamp})", null);
+        }
         return built.Status switch
         {
             "failed" => NotBuilt(entry, built.Reason ?? "build failed"),
@@ -42,11 +51,23 @@ internal static class HostDecision
         new(RowAction.Fail, $"{entry.Id} expected on this machine but not built ({reason}); run build/test-hosts.ps1", null);
 }
 
+/// <summary>
+/// The host matrix runs alone: the orchestrator self-tests (which launch hosts and browsers themselves) never run
+/// concurrently with it.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class HostMatrix
+{
+    public const string Name = "Host matrix";
+}
+
 /// <summary>One row per (host, variant) and per (host, variant, scenario) of the catalog.</summary>
+[Collection(HostMatrix.Name)]
 public class HostTests
 {
     private static readonly string? s_repoRoot = Manifest.FindRepoRoot();
     private static readonly Lazy<ManifestFile?> s_manifest = new(() => s_repoRoot is null ? null : Manifest.TryLoad(s_repoRoot));
+    private static readonly Lazy<string> s_sourceStamp = new(() => s_manifest.Value!.CurrentStamp(s_repoRoot!));
 
     public static TheoryData<string, string> Hosts
     {
@@ -88,32 +109,22 @@ public class HostTests
     {
         HostEntry entry = HostCatalog.Find(host, variant);
         HostRun run = await RunAsync(entry);
-        if (run.Failure is not null)
-            Assert.Fail(run.Failure);
-        HostReport report = run.Report ?? throw new InvalidOperationException($"{entry.Id} produced no report");
-        ScenarioResult? result = null;
-        foreach (ScenarioResult s in report.Scenarios)
-            if (s.Name == scenario)
-                result = s;
-        if (result is null)
+        (RowAction action, string message) = Expectations.ScenarioOutcome(entry, run, scenario);
+        switch (action)
         {
-            string why = report.HarnessError is null ? "" : $" (harness error: {report.HarnessError})";
-            Assert.Fail($"{entry.Id} missing scenario {scenario}{why}");
-        }
-        switch (result.Status)
-        {
-            case ScenarioStatus.Failed:
-                Assert.Fail($"{entry.Id} {scenario}: {result.Message}");
+            case RowAction.Fail:
+                Assert.Fail(message);
                 break;
-            case ScenarioStatus.Skipped:
-                Assert.Skip(result.Message ?? $"{entry.Id} {scenario} skipped");
+            case RowAction.Skip:
+                Assert.Skip(message);
                 break;
         }
     }
 
     private static Task<HostRun> RunAsync(HostEntry entry)
     {
-        RowDecision d = HostDecision.Decide(entry, s_manifest.Value);
+        ManifestFile? manifest = s_manifest.Value;
+        RowDecision d = HostDecision.Decide(entry, manifest, manifest is null ? "" : s_sourceStamp.Value);
         switch (d.Action)
         {
             case RowAction.Skip:

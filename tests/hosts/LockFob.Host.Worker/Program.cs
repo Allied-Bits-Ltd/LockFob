@@ -102,5 +102,6 @@ static HostReport HarnessFailure(HostSettings settings, string error) => new()
     IsBrowser = RuntimeFacts.IsBrowser,
     IsMultithreaded = RuntimeFacts.IsMultithreaded,
     LibraryTarget = RuntimeFacts.LibraryTarget,
+    DynamicCode = RuntimeFacts.IsDynamicCodeSupported,
     HarnessError = error,
 };

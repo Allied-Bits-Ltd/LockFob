@@ -139,6 +139,7 @@ public partial class Run
         IsBrowser = RuntimeFacts.IsBrowser,
         IsMultithreaded = RuntimeFacts.IsMultithreaded,
         LibraryTarget = RuntimeFacts.LibraryTarget,
+        DynamicCode = RuntimeFacts.IsDynamicCodeSupported,
         ContextType = SynchronizationContext.Current?.GetType().FullName,
         HarnessError = error,
     };

@@ -22,6 +22,7 @@ public static class HostReportWriter
         sb.Append(", \"isBrowser\": ").Append(report.IsBrowser ? "true" : "false");
         sb.Append(", \"isMultithreaded\": ").Append(report.IsMultithreaded ? "true" : "false");
         Prop(sb, "libraryTarget", report.LibraryTarget);
+        sb.Append(", \"dynamicCode\": ").Append(report.DynamicCode switch { true => "true", false => "false", _ => "null" });
         Prop(sb, "contextType", report.ContextType);
         Prop(sb, "harnessError", report.HarnessError);
         sb.Append(", \"scenarios\": [");

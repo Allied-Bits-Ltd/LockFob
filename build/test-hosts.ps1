@@ -10,6 +10,8 @@
   directory served by IIS Express; BlazorWasm is a published wwwroot opened in a headless browser), records each as
   built, failed (with reason) or skipped (allow-listed, with reason) in the manifest, then runs `dotnet test --project tests/LockFob.Tests.Hosts -c <Configuration>`.
   The manifest is written even when some builds failed; those rows then fail in the tests.
+  Each manifest row carries a fingerprint of the host sources ($StampInputs) taken before building; the tests fail
+  every row whose fingerprint no longer matches the sources ("host builds are stale").
   Exits non-zero if any build failed or the tests failed.
   -Environment defaults from the OS (local-windows|local-linux|local-macos); ci-* when $env:CI is 'true'.
   -Only builds just the named hosts; manifest rows of other hosts are kept from the previous manifest.
@@ -58,10 +60,6 @@ $AllowedSkips = @{
     'local-linux'   = @{
     }
     'local-macos'   = @{
-        # Applies only while the maccatalyst workload is missing (see the Maui Prerequisite). Evidence (macOS host,
-        # 2026-12-03): the SDK lives in a root-owned /usr/local/share/dotnet and `dotnet workload install
-        # maui-maccatalyst` fails with "Inadequate permissions. Run the command with elevated privileges."
-        'Maui/maccatalyst' = 'maui-maccatalyst workload not installed (installing it needs admin rights)'
     }
     'ci-windows'    = @{
         'ClassicAspNet/net481' = 'IIS Express not installed on hosted runner'
@@ -86,7 +84,8 @@ $AllowedSkips = @{
 # Kind 'wasm' is a Blazor WebAssembly app: the project is published to <dir> and the manifest path is the published
 # static site <dir>/<Output> (wwwroot), which the orchestrator serves and opens in a headless browser.
 # Prerequisite (optional) is a scriptblock, called with the variant, returning $null when that variant can be built and
-# run here, else why not; such a variant is then skipped when allow-listed and fails otherwise.
+# run here, else why not; such a variant is then skipped when allow-listed and fails otherwise. A prerequisite that
+# cannot tell (its probe failed) throws: the variant then fails as "failed (probe error)", never skipped.
 $HostBuilds = [ordered]@{
     'Console' = @{ Project = 'tests/hosts/LockFob.Host.Console/LockFob.Host.Console.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Console.dll' }
     'Aot'     = @{ Project = 'tests/LockFob.AotSmoke/LockFob.AotSmoke.csproj'; Kind = 'aot'; Output = 'LockFob.AotSmoke{exe}' }
@@ -113,10 +112,17 @@ $HostBuilds = [ordered]@{
                         param($variant)
                         if ($variant -ne 'maccatalyst') { return $null }
                         $workloads = (& dotnet workload list 2>$null) -join "`n"
+                        if ($LASTEXITCODE -ne 0) { throw "dotnet workload list exited with code $LASTEXITCODE" }
                         if ($workloads -match '(?m)^\s*(maui-maccatalyst|maccatalyst|maui)\s') { $null } else { 'maui-maccatalyst workload not installed' }
                     } }
     'BlazorWasm' = @{ Project = 'tests/hosts/LockFob.Host.BlazorWasm/LockFob.Host.BlazorWasm.csproj'; Kind = 'wasm'; Output = 'wwwroot' }
 }
+
+# Sources the host builds depend on (repository-relative files and directories). Their fingerprint (Get-SourceStamp) is
+# written to every manifest row this run produces; the orchestrator recomputes it and fails every row built from
+# other sources ("host builds are stale").
+$StampInputs = @('src/LockFob', 'tests/LockFob.HostScenarios', 'tests/LockFob.AotSmoke', 'tests/hosts',
+    'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'global.json', 'build/test-hosts.ps1')
 # ---------------------------------------------------------------------------------------------------------------
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -141,6 +147,36 @@ function Get-Rid {
     if ($line -and $line -match '^\s*RID:\s*(\S+)') { return $Matches[1] }
     $os = if ($IsWindows) { 'win' } elseif ($IsMacOS) { 'osx' } else { 'linux' }
     return "$os-$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())"
+}
+
+# Must match tests/LockFob.Tests.Hosts/SourceStamp.cs: every input file, and every file under an input directory except
+# in directories named bin or obj (any case) or starting with '.'; repository-relative '/' paths sorted ordinally; one
+# line "path:SHA256(content)" (uppercase hex) plus "\n" each; the stamp is the uppercase-hex SHA-256 of that UTF-8 text.
+function Add-StampFiles([string]$rel, [System.Collections.Generic.List[string]]$paths) {
+    $full = Join-Path $root $rel
+    foreach ($f in [IO.Directory]::GetFiles($full)) { $paths.Add("$rel/$([IO.Path]::GetFileName($f))") }
+    foreach ($d in [IO.Directory]::GetDirectories($full)) {
+        $name = [IO.Path]::GetFileName($d)
+        if ($name -eq 'bin' -or $name -eq 'obj' -or $name.StartsWith('.')) { continue }
+        Add-StampFiles "$rel/$name" $paths
+    }
+}
+
+function Get-SourceStamp {
+    $paths = [System.Collections.Generic.List[string]]::new()
+    foreach ($item in $StampInputs) {
+        $rel = ($item -replace '\\', '/').TrimEnd('/')
+        $full = Join-Path $root $rel
+        if ([IO.File]::Exists($full)) { $paths.Add($rel) }
+        elseif ([IO.Directory]::Exists($full)) { Add-StampFiles $rel $paths }
+    }
+    $paths.Sort([StringComparer]::Ordinal)
+    $text = [Text.StringBuilder]::new()
+    foreach ($p in $paths) {
+        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path $root $p))))
+        [void]$text.Append($p).Append(':').Append($hash).Append("`n")
+    }
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text.ToString())))
 }
 
 function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [string]$framework, [string]$variant) {
@@ -203,14 +239,20 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
     return @{ Status = 'built'; Path = $rel; Reason = $null }
 }
 
-# Rows of hosts not selected by -Only are kept from the previous manifest.
+# Computed before building: the stamp describes the sources the builds below start from.
+$stamp = Get-SourceStamp
+Write-Host "Source stamp: $stamp"
+
+# Rows of hosts not selected by -Only are kept from the previous manifest, with the stamp they were built with (a row
+# from older sources then fails as stale).
 $rows = [System.Collections.Generic.List[object]]::new()
 if ($onlyHosts.Count -gt 0 -and (Test-Path $manifestPath)) {
     $previous = Get-Content -Raw $manifestPath | ConvertFrom-Json
     if ($previous.environment -eq $Environment) {
         foreach ($r in $previous.hosts) {
             if ($onlyHosts -notcontains $r.host) {
-                $rows.Add([ordered]@{ host = $r.host; variant = $r.variant; status = $r.status; path = $r.path; reason = $r.reason })
+                $oldStamp = if ($r.PSObject.Properties['stamp']) { $r.stamp } else { $null }
+                $rows.Add([ordered]@{ host = $r.host; variant = $r.variant; status = $r.status; path = $r.path; reason = $r.reason; stamp = $oldStamp })
             }
         }
     }
@@ -225,20 +267,30 @@ foreach ($id in $expected) {
     $hostName, $variant = $id -split '/', 2
     if ($onlyHosts.Count -gt 0 -and $onlyHosts -notcontains $hostName) { continue }
     $hasPrerequisite = $HostBuilds.Contains($hostName) -and $HostBuilds[$hostName].Contains('Prerequisite')
-    $missing = if ($hasPrerequisite) { & $HostBuilds[$hostName].Prerequisite $variant } else { $null }
+    try {
+        $missing = if ($hasPrerequisite) { & $HostBuilds[$hostName].Prerequisite $variant } else { $null }
+    }
+    catch {
+        # A probe that cannot tell is never taken as "missing", so it is never allow-listed into a skip.
+        $reason = "failed (probe error): $($_.Exception.Message)"
+        Write-Warning "$id : $reason"
+        $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = 'failed'; path = $null; reason = $reason; stamp = $stamp })
+        $buildFailed = $true
+        continue
+    }
     if ($skips.Contains($id) -and (-not $hasPrerequisite -or $missing)) {
         Write-Host "==> $id : skipped ($($skips[$id]))"
-        $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = 'skipped'; path = $null; reason = $skips[$id] })
+        $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = 'skipped'; path = $null; reason = $skips[$id]; stamp = $stamp })
         continue
     }
     if ($missing) {
         Write-Warning "$id : $missing"
-        $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = 'failed'; path = $null; reason = $missing })
+        $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = 'failed'; path = $null; reason = $missing; stamp = $stamp })
         $buildFailed = $true
         continue
     }
     if (-not $HostBuilds.Contains($hostName)) {
-        $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = 'failed'; path = $null; reason = "no build definition for $hostName in test-hosts.ps1" })
+        $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = 'failed'; path = $null; reason = "no build definition for $hostName in test-hosts.ps1"; stamp = $stamp })
         $buildFailed = $true
         continue
     }
@@ -265,11 +317,11 @@ foreach ($id in $expected) {
     }
     $res = $results[$buildKey]
     if ($res.Status -ne 'built') { $buildFailed = $true; Write-Warning "$id : $($res.Reason)" }
-    $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = $res.Status; path = $res.Path; reason = $res.Reason })
+    $rows.Add([ordered]@{ host = $hostName; variant = $variant; status = $res.Status; path = $res.Path; reason = $res.Reason; stamp = $stamp })
 }
 
 New-Item -ItemType Directory -Force $hostsDir | Out-Null
-$manifest = [ordered]@{ schema = 1; environment = $Environment; hosts = $rows.ToArray() }
+$manifest = [ordered]@{ schema = 1; environment = $Environment; stampInputs = $StampInputs; hosts = $rows.ToArray() }
 $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path $manifestPath -Encoding utf8NoBOM
 Write-Host "Manifest: $manifestPath"
 foreach ($r in $rows) { Write-Host ("  {0,-28} {1,-8} {2}" -f "$($r.host)/$($r.variant)", $r.status, ($r.reason ?? $r.path)) }

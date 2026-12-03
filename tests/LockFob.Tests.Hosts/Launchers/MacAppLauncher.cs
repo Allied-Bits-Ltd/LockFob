@@ -99,7 +99,8 @@ internal sealed class MacAppLauncher : IHostLauncher
                 string t = Tail(openTail, stdoutPath, stderrPath);
                 string timedOut = string.Create(CultureInfo.InvariantCulture,
                     $"{id} timed out after {_timeout.TotalSeconds:0.###} s; app {bundleId}: {killNote}.");
-                // The app may have finished its work and written the report before it hung on exit: use a complete one.
+                // The app may have finished its work and written the report before it hung on exit: attach a complete
+                // report for diagnosis, but a host that does not exit is a failure.
                 if (File.Exists(reportPath))
                 {
                     try
@@ -107,7 +108,9 @@ internal sealed class MacAppLauncher : IHostLauncher
                         string lateJson = await File.ReadAllTextAsync(reportPath, ct).ConfigureAwait(false);
                         HostReportArchive.Save(entry, lateJson);
                         HostReport late = HostReportReader.Parse(lateJson);
-                        return new HostRun(late, late.ExitCode, $"NOTE: {timedOut} A complete report had been written; using it.\n{t}", null);
+                        string hung = string.Create(CultureInfo.InvariantCulture,
+                            $"{id} did not exit within the timeout ({_timeout.TotalSeconds:0.###} s) although it wrote a complete report; app {bundleId}: {killNote}. Output tail:\n{t}");
+                        return new HostRun(late, late.ExitCode, t, hung);
                     }
                     catch (Exception ex) when (ex is InvalidDataException or IOException)
                     {

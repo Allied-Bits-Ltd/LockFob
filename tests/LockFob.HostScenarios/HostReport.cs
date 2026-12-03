@@ -39,6 +39,9 @@ public sealed class HostReport
 
     public string LibraryTarget { get; set; } = "";
 
+    /// <summary>Whether the runtime supports dynamic code (JSON <c>dynamicCode</c>, optional); null = unknown.</summary>
+    public bool? DynamicCode { get; set; }
+
     public string? ContextType { get; set; }
 
     public string? HarnessError { get; set; }

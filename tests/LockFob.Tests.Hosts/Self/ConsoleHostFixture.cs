@@ -7,8 +7,9 @@ using LockFob.Tests.Hosts.Launchers;
 namespace LockFob.Tests.Hosts.Self;
 
 /// <summary>
-/// Provides a runnable Console host for self-tests: <c>artifacts/hosts/Console/default</c> when test-hosts.ps1 built it,
-/// otherwise a build of tests/hosts/LockFob.Host.Console into a temporary directory (once per test class run).
+/// Provides a runnable Console host for self-tests: <c>artifacts/hosts/Console/default</c> when test-hosts.ps1 built it
+/// from the current sources (its manifest row's source stamp matches), otherwise a build of tests/hosts/LockFob.Host.Console
+/// into a temporary directory (once per test class run).
 /// </summary>
 public sealed class ConsoleHostFixture : IAsyncLifetime
 {
@@ -30,7 +31,7 @@ public sealed class ConsoleHostFixture : IAsyncLifetime
         RepoRoot = Manifest.FindRepoRoot()
             ?? throw new InvalidOperationException("Repository root (LockFob.slnx) not found; set LOCKFOB_REPO_ROOT.");
         string artifact = Path.Combine(RepoRoot, "artifacts", "hosts", "Console", "default", Dll);
-        if (File.Exists(artifact))
+        if (File.Exists(artifact) && IsCurrentBuild(RepoRoot))
         {
             Built = new ManifestHost("Console", "default", "built", artifact, null);
             return;
@@ -67,6 +68,21 @@ public sealed class ConsoleHostFixture : IAsyncLifetime
         if (process.ExitCode != 0 || !File.Exists(path))
             throw new InvalidOperationException($"Building the Console host failed (exit code {process.ExitCode}):\n{output}");
         Built = new ManifestHost("Console", "default", "built", path, null);
+    }
+
+    /// <summary>Whether the manifest's Console/default row is built from the current sources.</summary>
+    private static bool IsCurrentBuild(string repoRoot)
+    {
+        try
+        {
+            ManifestFile? manifest = Manifest.TryLoad(repoRoot);
+            ManifestHost? row = manifest?.Find("Console", "default");
+            return manifest is not null && row is { Status: "built" } && row.Stamp == manifest.CurrentStamp(repoRoot);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     public ValueTask DisposeAsync()

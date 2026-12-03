@@ -32,8 +32,16 @@ internal sealed record HostEntry(
 {
     public string Id => Host + "/" + Variant;
 
+    /// <summary>
+    /// Scenarios this host may report as skipped (a skip of any other scenario is a failure). Empty everywhere today:
+    /// every host runs every scenario of its catalog entry.
+    /// </summary>
+    public IReadOnlySet<string> SkippableScenarios { get; init; } = s_noSkips;
+
     /// <summary>Concurrent requests of each burst load scenario (*.KeyedBurst, *.ReaderWriterBurst, *.StarvedPool).</summary>
     public int BurstRequests { get; init; } = 200;
+
+    private static readonly IReadOnlySet<string> s_noSkips = new HashSet<string>(StringComparer.Ordinal);
 
     public bool RunsOnCurrentOs => Platforms is null || Array.Exists(Platforms, RuntimeInformation.IsOSPlatform);
 
@@ -67,21 +75,22 @@ internal static class HostCatalog
 
     private static readonly HostEntry[] s_all =
     [
-        new("Console", "default", null, null, Common("Console.ParallelContention"), NoExtraCheck, LauncherKind.Process),
-        new("Console", "servergc", null, null, Common("Console.ParallelContention"), NoExtraCheck, LauncherKind.Process),
-        new("Console", "restricted-pool", null, null, Common("Console.ParallelContention"), NoExtraCheck, LauncherKind.Process),
+        new("Console", "default", null, null, Common("Console.ParallelContention"), LibraryTarget(NetCoreTarget), LauncherKind.Process),
+        new("Console", "servergc", null, null, Common("Console.ParallelContention"), LibraryTarget(NetCoreTarget), LauncherKind.Process),
+        new("Console", "restricted-pool", null, null, Common("Console.ParallelContention"), LibraryTarget(NetCoreTarget), LauncherKind.Process),
         new("Aot", "default", null, null, Common(), AotCheck, LauncherKind.Process),
-        new("Worker", "default", null, null, Common("Worker.ContendingServices", "Worker.ShutdownCancelsWaits"), NoExtraCheck, LauncherKind.Process),
+        new("Worker", "default", null, null, Common("Worker.ContendingServices", "Worker.ShutdownCancelsWaits"),
+            LibraryTarget(NetCoreTarget), LauncherKind.Process),
         new("AspNetCore", "default", null, null,
             Common("AspNetCore.KeyedBurst", "AspNetCore.ReaderWriterBurst", "AspNetCore.StarvedPool", "AspNetCore.AbortedRequests"),
-            NoExtraCheck, LauncherKind.Server),
+            LibraryTarget(NetCoreTarget), LauncherKind.Server),
         new("WinForms", "net10", Windows, WinFormsContext, Ui(), LibraryTarget(NetCoreTarget), LauncherKind.Process),
-        new("WinForms", "net481", Windows, WinFormsContext, Ui(), LibraryTarget(NetStandardTarget), LauncherKind.Process),
+        new("WinForms", "net481", Windows, WinFormsContext, Ui(), NetFramework(NetStandardTarget), LauncherKind.Process),
         new("Wpf", "net10", Windows, WpfContext, Ui(), LibraryTarget(NetCoreTarget), LauncherKind.Process),
-        new("Wpf", "net481", Windows, WpfContext, Ui(), LibraryTarget(NetStandardTarget), LauncherKind.Process),
+        new("Wpf", "net481", Windows, WpfContext, Ui(), NetFramework(NetStandardTarget), LauncherKind.Process),
         new("ClassicAspNet", "net481", Windows, AspNetContext,
             Common("Classic.KeyedBurst", "Classic.ReaderWriterBurst", "Classic.AbortedRequests"),
-            LibraryTarget(NetStandardTarget), LauncherKind.IisExpress) { BurstRequests = 100 },
+            NetFramework(NetStandardTarget), LauncherKind.IisExpress) { BurstRequests = 100 },
         new("Maui", "windows", Windows, MauiWindowsContext, Ui(), NoExtraCheck, LauncherKind.Process),
         new("Maui", "maccatalyst", MacOS, MauiMacCatalystContext, Ui(), NoExtraCheck, LauncherKind.MacApp),
         new("BlazorWasm", "default", null, null, Common(), BrowserCheck, LauncherKind.Browser),
@@ -99,6 +108,21 @@ internal static class HostCatalog
     private static string? BrowserCheck(HostReport r) =>
         r.IsBrowser && !r.IsMultithreaded ? null : $"isBrowser {r.IsBrowser}, isMultithreaded {r.IsMultithreaded}; expected isBrowser true, isMultithreaded false";
 
-    private static string? AotCheck(HostReport r) =>
-        r.Framework.Contains(".NET", StringComparison.Ordinal) ? null : $"framework '{r.Framework}' does not contain '.NET'";
+    /// <summary>A net481 row: the library target, and a .NET Framework runtime.</summary>
+    private static Func<HostReport, string?> NetFramework(string expectedTarget)
+    {
+        Func<HostReport, string?> target = LibraryTarget(expectedTarget);
+        return r => target(r)
+            ?? (r.Framework.StartsWith(".NET Framework", StringComparison.Ordinal) ? null : $"framework '{r.Framework}', expected '.NET Framework ...'");
+    }
+
+    private static string? AotCheck(HostReport r)
+    {
+        if (!r.Framework.Contains(".NET", StringComparison.Ordinal))
+            return $"framework '{r.Framework}' does not contain '.NET'";
+        // Native AOT has no JIT: dynamic code must be reported as unsupported (null = not reported, also a failure).
+        return r.DynamicCode == false ? null : $"dynamicCode {Show(r.DynamicCode)}, expected false (Native AOT)";
+    }
+
+    private static string Show(bool? value) => value switch { true => "true", false => "false", _ => "null" };
 }

@@ -34,6 +34,7 @@ if (settings.ResultsPath is not null)
                     IsBrowser = RuntimeFacts.IsBrowser,
                     IsMultithreaded = RuntimeFacts.IsMultithreaded,
                     LibraryTarget = RuntimeFacts.LibraryTarget,
+                    DynamicCode = RuntimeFacts.IsDynamicCodeSupported,
                     HarnessError = ex.ToString(),
                 },
                 settings.ResultsPath);

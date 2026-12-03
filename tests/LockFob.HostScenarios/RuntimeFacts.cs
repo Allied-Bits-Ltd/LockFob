@@ -18,6 +18,17 @@ public static class RuntimeFacts
     /// <summary>False in the browser (no reliable public threading check); true elsewhere.</summary>
     public static bool IsMultithreaded => !IsBrowser;
 
+    /// <summary>
+    /// <c>RuntimeFeature.IsDynamicCodeSupported</c> (false under Native AOT); null on netstandard2.0, where it is not
+    /// available.
+    /// </summary>
+    public static bool? IsDynamicCodeSupported =>
+#if NET
+        System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported;
+#else
+        null;
+#endif
+
     /// <summary>TargetFrameworkAttribute of the loaded LockFob assembly.</summary>
     public static string LibraryTarget =>
         typeof(AsyncLock).Assembly.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName ?? "unknown";

@@ -16,7 +16,19 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
 
     private static HostEntry ConsoleDefault => HostCatalog.Find("Console", "default");
 
+    /// <summary>The source stamp the manifest rows of these tests were built from (and the sources still hash to).</summary>
+    private const string Stamp = "CURRENT";
+
     private static ManifestFile ManifestWith(params ManifestHost[] hosts) => new(1, "local-test", hosts);
+
+    /// <summary>A report of <paramref name="entry"/> on which every check passes.</summary>
+    private static HostReport CleanReport(HostEntry entry)
+    {
+        var report = new HostReport { Host = entry.Host, Variant = entry.Variant, LibraryTarget = ".NETCoreApp,Version=v10.0" };
+        foreach (string name in entry.Scenarios)
+            report.Scenarios.Add(new ScenarioResult { Name = name, Status = ScenarioStatus.Passed });
+        return report;
+    }
 
     private ProcessLauncher Launcher(TimeSpan? timeout = null, string? diag = null, string? filter = null)
     {
@@ -51,7 +63,7 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
         Assert.NotEmpty(HostCatalog.All);
         foreach (HostEntry entry in HostCatalog.All)
         {
-            RowDecision d = HostDecision.Decide(entry, manifest: null);
+            RowDecision d = HostDecision.Decide(entry, manifest: null, sourceStamp: "");
             Assert.Equal(RowAction.Skip, d.Action);
             Assert.Equal("host apps not built; run build/test-hosts.ps1", d.Message);
         }
@@ -60,7 +72,7 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     [Fact]
     public void ExpectedButNotBuilt_Fails()
     {
-        RowDecision d = HostDecision.Decide(ConsoleDefault, ManifestWith(new ManifestHost("Aot", "default", "built", "x", null)));
+        RowDecision d = HostDecision.Decide(ConsoleDefault, ManifestWith(new ManifestHost("Aot", "default", "built", "x", null)), Stamp);
         Assert.Equal(RowAction.Fail, d.Action);
         Assert.StartsWith("Console/default expected on this machine but not built (", d.Message);
         Assert.Contains("build/test-hosts.ps1", d.Message);
@@ -69,7 +81,7 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     [Fact]
     public void FailedBuild_FailsWithReason()
     {
-        RowDecision d = HostDecision.Decide(ConsoleDefault, ManifestWith(new ManifestHost("Console", "default", "failed", null, "dotnet publish exited with code 1")));
+        RowDecision d = HostDecision.Decide(ConsoleDefault, ManifestWith(new ManifestHost("Console", "default", "failed", null, "dotnet publish exited with code 1", Stamp)), Stamp);
         Assert.Equal(RowAction.Fail, d.Action);
         Assert.Equal("Console/default expected on this machine but not built (dotnet publish exited with code 1); run build/test-hosts.ps1", d.Message);
     }
@@ -77,7 +89,7 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     [Fact]
     public void AllowListedSkip_SkipsWithReason()
     {
-        RowDecision d = HostDecision.Decide(ConsoleDefault, ManifestWith(new ManifestHost("Console", "default", "skipped", null, "no runtime here")));
+        RowDecision d = HostDecision.Decide(ConsoleDefault, ManifestWith(new ManifestHost("Console", "default", "skipped", null, "no runtime here", Stamp)), Stamp);
         Assert.Equal(RowAction.Skip, d.Action);
         Assert.Equal("no runtime here", d.Message);
     }
@@ -87,7 +99,7 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     {
         OSPlatform other = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? OSPlatform.OSX : OSPlatform.Windows;
         HostEntry entry = ConsoleDefault with { Platforms = [other] };
-        RowDecision d = HostDecision.Decide(entry, ManifestWith());
+        RowDecision d = HostDecision.Decide(entry, ManifestWith(), Stamp);
         Assert.Equal(RowAction.Skip, d.Action);
         Assert.Equal("Console/default runs only on " + (other == OSPlatform.Windows ? "Windows" : "macOS"), d.Message);
     }
@@ -95,10 +107,33 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     [Fact]
     public void BuiltEntry_Runs()
     {
-        var built = new ManifestHost("Console", "default", "built", "artifacts/hosts/Console/default/LockFob.Host.Console.dll", null);
-        RowDecision d = HostDecision.Decide(ConsoleDefault, ManifestWith(built));
+        var built = new ManifestHost("Console", "default", "built", "artifacts/hosts/Console/default/LockFob.Host.Console.dll", null, Stamp);
+        RowDecision d = HostDecision.Decide(ConsoleDefault, ManifestWith(built), Stamp);
         Assert.Equal(RowAction.Run, d.Action);
         Assert.Same(built, d.Built);
+    }
+
+    [Theory]
+    [InlineData("built")]
+    [InlineData("failed")]
+    [InlineData("skipped")]
+    public void StaleBuild_FailsTheRow(string status)
+    {
+        foreach (string? rowStamp in new[] { "OLD", null })
+        {
+            RowDecision d = HostDecision.Decide(ConsoleDefault, ManifestWith(new ManifestHost("Console", "default", status, "x", null, rowStamp)), Stamp);
+            Assert.Equal(RowAction.Fail, d.Action);
+            Assert.StartsWith("host builds are stale; re-run build/test-hosts.ps1 (Console/default manifest row has ", d.Message);
+            Assert.Contains(Stamp, d.Message);
+        }
+    }
+
+    [Fact]
+    public void ManifestWithoutStampInputs_NeverMatchesARow()
+    {
+        ManifestFile m = ManifestWith(new ManifestHost("Console", "default", "built", "x", null, null));
+        string current = m.CurrentStamp(Path.GetTempPath());
+        Assert.Equal(RowAction.Fail, HostDecision.Decide(ConsoleDefault, m, current).Action);
     }
 
     [Fact]
@@ -111,6 +146,15 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
         Assert.Equal("local-windows", m.Environment);
         ManifestHost h = Assert.Single(m.Hosts);
         Assert.Equal(("Console", "default", "built", "a/b.dll", (string?)null), (h.Host, h.Variant, h.Status, h.Path, h.Reason));
+        Assert.Null(h.Stamp);
+        Assert.Null(m.StampInputs);
+
+        ManifestFile stamped = Manifest.Parse("""
+            { "schema": 1, "environment": "local-windows", "stampInputs": [ "src/LockFob", "global.json" ],
+              "hosts": [ { "host": "Console", "variant": "default", "status": "built", "path": "a/b.dll", "reason": null, "stamp": "AB12" } ] }
+            """);
+        Assert.Equal(["src/LockFob", "global.json"], stamped.StampInputs);
+        Assert.Equal("AB12", Assert.Single(stamped.Hosts).Stamp);
         Assert.Throws<InvalidDataException>(() => Manifest.Parse("""{ "schema": 2, "environment": "x", "hosts": [] }"""));
     }
 
@@ -253,9 +297,8 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     [Fact]
     public void WrongContextType_NamesBothTypes()
     {
-        var report = new HostReport { Host = "Console", Variant = "default", ContextType = "A.B" };
-        foreach (string name in ConsoleDefault.Scenarios)
-            report.Scenarios.Add(new ScenarioResult { Name = name, Status = ScenarioStatus.Passed });
+        HostReport report = CleanReport(ConsoleDefault);
+        report.ContextType = "A.B";
         IReadOnlyList<string> problems = Expectations.Verify(ConsoleDefault with { ExpectedContextType = "X.Y" }, new HostRun(report, 0, "", null));
         string p = Assert.Single(problems);
         Assert.Contains("A.B", p);
@@ -265,9 +308,7 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     [Fact]
     public void ExitCodeMismatch_And_UnexpectedScenario_AreProblems()
     {
-        var report = new HostReport { Host = "Console", Variant = "default" };
-        foreach (string name in ConsoleDefault.Scenarios)
-            report.Scenarios.Add(new ScenarioResult { Name = name, Status = ScenarioStatus.Passed });
+        HostReport report = CleanReport(ConsoleDefault);
         report.Scenarios.Add(new ScenarioResult { Name = "Extra.One", Status = ScenarioStatus.Passed });
         IReadOnlyList<string> problems = Expectations.Verify(ConsoleDefault, new HostRun(report, 3, "tail", null));
         Assert.Contains(problems, p => p.Contains("exit code 3", StringComparison.Ordinal));
@@ -277,12 +318,109 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     [Fact]
     public void DuplicateScenario_IsProblem()
     {
-        var report = new HostReport { Host = "Console", Variant = "default" };
-        foreach (string name in ConsoleDefault.Scenarios)
-            report.Scenarios.Add(new ScenarioResult { Name = name, Status = ScenarioStatus.Passed });
+        HostReport report = CleanReport(ConsoleDefault);
         report.Scenarios.Add(new ScenarioResult { Name = FastScenario, Status = ScenarioStatus.Passed });
         string p = Assert.Single(Expectations.Verify(ConsoleDefault, new HostRun(report, 0, "", null)));
         Assert.Equal("Console/default duplicate scenario " + FastScenario, p);
+    }
+
+    [Fact]
+    public void CleanReport_HasNoProblems_AndEveryScenarioRowPasses()
+    {
+        var run = new HostRun(CleanReport(ConsoleDefault), 0, "", null);
+        Assert.Empty(Expectations.Verify(ConsoleDefault, run));
+        foreach (string name in ConsoleDefault.Scenarios)
+            Assert.Equal(RowAction.Run, Expectations.ScenarioOutcome(ConsoleDefault, run, name).Action);
+    }
+
+    [Fact]
+    public void SkippedScenario_FailsUnlessTheCatalogAllowsIt()
+    {
+        HostReport report = CleanReport(ConsoleDefault);
+        ScenarioResult skipped = report.Scenarios.Single(s => s.Name == FastScenario);
+        skipped.Status = ScenarioStatus.Skipped;
+        skipped.Message = "not here";
+        var run = new HostRun(report, 0, "", null);
+
+        string problem = Assert.Single(Expectations.Verify(ConsoleDefault, run));
+        Assert.Equal($"Console/default skipped scenario {FastScenario} (not here), but its catalog entry does not allow skipping it", problem);
+        (RowAction action, string message) = Expectations.ScenarioOutcome(ConsoleDefault, run, FastScenario);
+        Assert.Equal((RowAction.Fail, problem), (action, message));
+
+        HostEntry allows = ConsoleDefault with { SkippableScenarios = new HashSet<string>(StringComparer.Ordinal) { FastScenario } };
+        Assert.Empty(Expectations.Verify(allows, run));
+        Assert.Equal((RowAction.Skip, "not here"), Expectations.ScenarioOutcome(allows, run, FastScenario));
+    }
+
+    [Fact]
+    public void NoCatalogEntryAllowsSkips()
+    {
+        Assert.All(HostCatalog.All, e => Assert.Empty(e.SkippableScenarios));
+    }
+
+    [Fact]
+    public void HostProblem_FailsEveryScenarioRow()
+    {
+        var cases = new (Action<HostReport> Break, int ExitCode, string Expected)[]
+        {
+            (r => r.ContextType = "A.B", 0, "contextType 'A.B'"),
+            (r => r.Variant = "other", 0, "report names variant 'other'"),
+            (r => r.HarnessError = "boom", 2, "harness error: boom"),
+            (_ => { }, 3, "exit code 3 does not match its report"),
+            (r => r.LibraryTarget = ".NETStandard,Version=v2.0", 0, "libraryTarget '.NETStandard,Version=v2.0'"),
+        };
+        foreach ((Action<HostReport> breakIt, int exitCode, string expected) in cases)
+        {
+            HostReport report = CleanReport(ConsoleDefault);
+            breakIt(report);
+            var run = new HostRun(report, exitCode, "", null);
+            foreach (string name in ConsoleDefault.Scenarios)
+            {
+                (RowAction action, string message) = Expectations.ScenarioOutcome(ConsoleDefault, run, name);
+                Assert.Equal(RowAction.Fail, action);
+                Assert.Contains(expected, message, StringComparison.Ordinal);
+            }
+        }
+
+        // A launch failure that still carries a report (e.g. a Mac app that wrote it and then hung) fails every row.
+        var hung = new HostRun(CleanReport(ConsoleDefault), 0, "", "Console/default did not exit within the timeout");
+        Assert.Equal(["Console/default did not exit within the timeout"], Expectations.Verify(ConsoleDefault, hung));
+        (RowAction hungAction, string hungMessage) = Expectations.ScenarioOutcome(ConsoleDefault, hung, FastScenario);
+        Assert.Equal(RowAction.Fail, hungAction);
+        Assert.Contains("did not exit within the timeout", hungMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AotEntry_RequiresNoDynamicCode()
+    {
+        HostEntry aot = HostCatalog.Find("Aot", "default");
+        foreach ((bool? dynamicCode, bool ok) in new (bool?, bool)[] { (false, true), (true, false), (null, false) })
+        {
+            HostReport report = CleanReport(aot);
+            report.Framework = ".NET 10.0.0";
+            report.DynamicCode = dynamicCode;
+            IReadOnlyList<string> problems = Expectations.Verify(aot, new HostRun(report, 0, "", null));
+            if (ok)
+                Assert.Empty(problems);
+            else
+                Assert.Contains("expected false (Native AOT)", Assert.Single(problems), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Net481Entries_RequireNetFramework()
+    {
+        foreach (HostEntry e in HostCatalog.All.Where(e => e.Variant == "net481"))
+        {
+            HostReport report = CleanReport(e);
+            report.LibraryTarget = ".NETStandard,Version=v2.0";
+            report.ContextType = e.ExpectedContextType;
+            report.Framework = ".NET Framework 4.8.9310.0";
+            var run = new HostRun(report, 0, "", null);
+            Assert.Empty(Expectations.Verify(e, run));
+            report.Framework = ".NET 10.0.0";
+            Assert.Contains("expected '.NET Framework ...'", Assert.Single(Expectations.Verify(e, run)), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

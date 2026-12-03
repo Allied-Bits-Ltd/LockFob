@@ -30,6 +30,8 @@ internal static class HostReportReader
                 IsBrowser = root.GetProperty("isBrowser").GetBoolean(),
                 IsMultithreaded = root.GetProperty("isMultithreaded").GetBoolean(),
                 LibraryTarget = root.GetProperty("libraryTarget").GetString() ?? "",
+                // Optional (added after schema 1 shipped): absent or null = unknown.
+                DynamicCode = root.TryGetProperty("dynamicCode", out JsonElement dc) && dc.ValueKind != JsonValueKind.Null ? dc.GetBoolean() : null,
                 ContextType = root.GetProperty("contextType").GetString(),
                 HarnessError = root.GetProperty("harnessError").GetString(),
             };
