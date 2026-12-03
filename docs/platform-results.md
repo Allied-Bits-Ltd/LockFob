@@ -83,59 +83,56 @@ core count and should not be compared as a benchmark; use `benchmarks/` for perf
 ## Host-application tests
 
 Results of `build/test-hosts.ps1` (Windows, in place) and `build/test-remote.ps1 -Hosts` (the three remote hosts,
-`git archive HEAD`). All four runs used commit `2ec2f8f` (branch `v1`) on 2026-12-03. Environment `local-*`, Release.
+`git archive HEAD`), run on 2026-12-03 at commit `0e70c1a` (branch `v1`) after the owner updated the remote machines:
+the Brotli and OpenSSL development packages are now on both Linux hosts, and the macOS host has .NET SDK 10.0.404
+with the `maui-maccatalyst` workload for the 10.0.400 band (Xcode is still 26.0). Environment `local-*`, Release.
 See [testing.md](testing.md#host-application-tests) for what the hosts do. "pass (n)" means that the host ran and
-every one of its n catalog scenarios passed. The host's environment checks (context type, library target, browser
-flags) also passed. "fail (env)" means that the host could not be built on that machine for the reason given; it is
-not a library failure.
+every one of its n catalog scenarios passed, and its environment checks (context type, library target, runtime,
+dynamic-code and browser flags, source stamp) also passed. "fail (env)" means that the host could not be built on
+that machine for the reason given; it is not a library failure.
 
 | Host / variant | Windows x64 (local) | Linux x64 host | Linux arm64 host | macOS arm64 host |
 | --- | --- | --- | --- | --- |
-| Console/default | pass (12) | pass (12) | pass (12) | pass (12) |
-| Console/servergc | pass (12) | pass (12) | pass (12) | pass (12) |
-| Console/restricted-pool | pass (12) | pass (12) | pass (12) | pass (12) |
-| Aot/default | pass (11) | fail (env) ¹ | fail (env) ² | fail (env) ³ |
-| Worker/default | pass (13) | pass (13) | pass (13) | pass (13) |
-| AspNetCore/default | pass (15) | pass (15) | pass (15) | pass (15) |
-| BlazorWasm/default | pass (11), Edge | pass (11), Edge | pass (11), Firefox (snap) | pass (11), Edge |
-| WinForms/net10 | pass (14) | n/a | n/a | n/a |
-| WinForms/net481 | pass (14) | n/a | n/a | n/a |
-| Wpf/net10 | pass (14) | n/a | n/a | n/a |
-| Wpf/net481 | pass (14) | n/a | n/a | n/a |
-| ClassicAspNet/net481 | pass (14) | n/a | n/a | n/a |
-| Maui/windows | pass (14) | n/a | n/a | n/a |
-| Maui/maccatalyst | n/a | n/a | n/a | fail (env) ⁴ |
-| Orchestrator total (`LockFob.Tests.Hosts`) | 245: 230 passed, 15 skipped, 0 failed | 245: 128 passed, 105 skipped, 12 failed | 245: 128 passed, 105 skipped, 12 failed | 245: 128 passed, 90 skipped, 27 failed |
+| Console/default | pass (15) | pass (15) | pass (15) | pass (15) |
+| Console/servergc | pass (15) | pass (15) | pass (15) | pass (15) |
+| Console/restricted-pool | pass (15) | pass (15) | pass (15) | pass (15) |
+| Aot/default | pass (14) | pass (14) | pass (14) | pass (14) |
+| Worker/default | pass (16) | pass (16) | pass (16) | pass (16) |
+| AspNetCore/default | pass (18) | pass (18) | pass (18) | pass (18) |
+| BlazorWasm/default | pass (14) | pass (14) | pass (14) | pass (14) |
+| WinForms/net10 | pass (17) | n/a | n/a | n/a |
+| WinForms/net481 | pass (17) | n/a | n/a | n/a |
+| Wpf/net10 | pass (17) | n/a | n/a | n/a |
+| Wpf/net481 | pass (17) | n/a | n/a | n/a |
+| ClassicAspNet/net481 | pass (17) | n/a | n/a | n/a |
+| Maui/windows | pass (17) | n/a | n/a | n/a |
+| Maui/maccatalyst | n/a | n/a | n/a | fail (env) ¹ |
+| Orchestrator total (`LockFob.Tests.Hosts`) | 303: 285 passed, 18 skipped, 0 failed | 303: 177 passed, 126 skipped, 0 failed | 303: 177 passed, 126 skipped, 0 failed | 303: 177 passed, 108 skipped, 18 failed |
 
-"n/a": the variant is not expected on that OS, so its rows are skipped ("runs only on Windows/macOS"). All the
-failed orchestrator rows come from the "fail (env)" builds: one row per catalog scenario plus the environment row.
+"n/a": the variant is not expected on that OS, so its rows are skipped ("runs only on Windows/macOS"). The totals
+include the orchestrator's 63 self-tests. The 18 failed rows on macOS all come from the `Maui/maccatalyst` build
+(one row per catalog scenario plus the environment row). The Native AOT reports show `dynamicCode` false on all
+four machines.
 
-The counts above are for the catalog at `2ec2f8f` (11 common scenarios). Three cross-thread release scenarios were
-added afterwards (`ReaderWriter.`, `Keyed.` and `Reentrant.CrossThreadRelease`; 14 common scenarios), together with
-the source-stamp, skip and environment checks. With them, `build/test-hosts.ps1` on Windows x64 (local, in place,
-2026-12-03) passed every expected host: orchestrator total 303, 285 passed, 18 skipped (`Maui/maccatalyst`, macOS
-only), 0 failed. The remote hosts have not run the host-application tests with these scenarios yet.
+1. macOS arm64 host: `dotnet publish -f net10.0-maccatalyst` fails: "This version of .NET for MacCatalyst
+   (27.2.10000) requires Xcode 27.2. The current version of Xcode is 26.0." The Mac Catalyst app was therefore not
+   launched. (An earlier probe build at `2ec2f8f`, with the Xcode check turned off and not committed, also failed:
+   the UIKit bindings reference types that are not in the Mac Catalyst 26.0 SDK, `MT4162`.)
 
-1. Linux x64 host (Ubuntu 26.04, Ubuntu's .NET build): the Native AOT link fails because the Brotli development
-   libraries are not installed: `cannot find -lbrotlienc` / `-lbrotlidec` / `-lbrotlicommon`.
-2. Linux arm64 host (Ubuntu's .NET build): the Native AOT link fails because the OpenSSL development libraries are
-   not installed: `cannot find -lssl` / `-lcrypto`.
-3. macOS arm64 host: the SDK is 10.0.103, and its ILCompiler package 10.0.3 has a known high-severity vulnerability.
-   `NU1903` is a warning treated as an error, so restore fails. A newer SDK is needed.
-4. macOS arm64 host: the `maui-maccatalyst` workload (27.2) is installed, but it requires Xcode 27.2, and the
-   machine has Xcode 26.0: "This version of .NET for MacCatalyst (27.2.10000) requires Xcode 27.2". A probe build
-   with the Xcode check turned off (not committed) still failed. The UIKit bindings reference types that are not in
-   the Mac Catalyst 26.0 SDK (`MT4162`). The Mac Catalyst app was therefore not launched.
+SDKs: Windows and both Linux hosts 10.0.115, macOS 10.0.404. Runtimes: every machine ran .NET 10.0.15. BlazorWasm
+ran the .NET 10.0.15 WebAssembly runtime, single-threaded, on every machine. The `net481` hosts ran .NET Framework
+4.8.1. The browser is not recorded in the reports; the first one the launcher looks for that is installed is Edge on
+Windows, the Linux x64 host and the macOS host, and Firefox (`/usr/bin/firefox`) on the Linux arm64 host.
 
-Runtimes: Windows and both Linux hosts ran .NET 10.0.15, and the macOS host ran .NET 10.0.3. BlazorWasm ran the
-.NET 10.0.15 WebAssembly runtime, single-threaded, on every machine. The `net481` hosts ran .NET Framework 4.8.1.
+Earlier run (`2ec2f8f`, 11 common scenarios, before the environment updates): Windows passed every host; Native AOT
+failed to build on all three remote hosts (missing Brotli or OpenSSL development libraries on Linux; SDK 10.0.103's
+ILCompiler package flagged by `NU1903` on macOS), and Maui/maccatalyst failed on the Xcode requirement.
 
 ### Host-application tests not run
 
 - Maui/maccatalyst on any machine. As a result, the macOS app launcher, the `UIKit.UIKitSynchronizationContext`
   context type in the catalog, the macOS kill path for a hung app (`lsappinfo`, then `pkill`) and the Mac Catalyst
   behaviour on an unhandled exception have not been run on a real machine.
-- Native AOT on the three remote hosts (see notes 1–3).
 - The CI host jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`): the branch has not been pushed, so CI has not run.
   The `ci-windows` IIS Express allow-list entry and the macOS hosted-runner GUI question are therefore unverified.
 - Android and iOS hosts: deferred, not part of this version.

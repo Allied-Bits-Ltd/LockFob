@@ -95,9 +95,9 @@ model-based property tests, Coyote systematic testing, a stress runner with a wa
 Host-application tests also run shared scenarios inside real applications: console (including server GC and a
 restricted thread pool), Native AOT, worker, ASP.NET Core, Blazor WebAssembly in a headless browser, WinForms and WPF
 on .NET 10 and .NET Framework 4.8.1, classic ASP.NET, and MAUI. They check, for example, that a waiter released from
-a thread-pool thread resumes on its UI or request context. So far the MAUI host has run on Windows only, and the
-Native AOT host has passed on Windows only; on the Linux and macOS test machines the AOT build is blocked by machine
-setup (missing native libraries, an outdated SDK). See [docs/testing.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/testing.md) for
+a thread-pool thread resumes on its UI or request context. The Native AOT host has passed on Windows x64, Linux
+x64 and arm64, and macOS arm64. The MAUI host has run on Windows only so far: the Mac Catalyst build needs a newer
+Xcode than the macOS test machine has. See [docs/testing.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/testing.md) for
 what each layer covers, and [docs/platform-results.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/platform-results.md) for the
 results per machine.
 
