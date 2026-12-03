@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - Unreleased
+
+First release of `AlliedBits.LockFob`, targeting `net10.0` and `netstandard2.0`.
+
+### Added
+
+- `AsyncLock`: non-reentrant FIFO asynchronous mutex.
+- `AsyncKeyedLock<TKey>`: one FIFO mutex per key, with a configurable key comparer; per-key state exists only while
+  a key is held or waited on.
+- `AsyncReaderWriterLock`: FIFO reader/writer lock with head batching, upgradeable read mode with atomic upgrade, and
+  write-to-read downgrade.
+- `ReentrantAsyncLock`: FIFO lock with explicit hierarchical reentrancy through `Scope` handles (nested
+  acquisitions borrow the parent's lease), deferred release and cascade on disposal.
+- Every waiting call has native cancellation and timeout (`LockAsync` throws `TimeoutException`, `TryLockAsync`
+  returns an unacquired handle), plus non-waiting `TryLock` methods. Timeouts use an injectable `TimeProvider`.
+- Documented check order, one winner when cancellation or timeout races a grant, token-checked handles that are safe
+  to dispose twice or on another thread, release that never throws, and continuations that never run inline on the
+  releasing thread.
+- Documentation: `docs/semantics.md`, `docs/testing.md`, `docs/building.md`, `benchmarks/README.md`.
+- Strong-named assemblies; Native AOT smoke application with no trim or AOT warnings.
