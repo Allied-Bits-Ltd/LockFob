@@ -19,6 +19,26 @@ namespace LockFob;
 /// <see cref="LockAsync(CancellationToken)"/> again and awaits the result waits for itself and never
 /// completes. A <see cref="Releaser"/> may be disposed on any thread.</para>
 /// </remarks>
+/// <example>
+/// <para>Protect a critical section; the <see langword="using"/> statement disposes the releaser, which
+/// releases the lock (or hands it to the oldest waiter):</para>
+/// <code language="csharp">
+/// var mutex = new AsyncLock();
+///
+/// using (await mutex.LockAsync(cancellationToken))
+/// {
+///     // critical section: one holder at a time, waiters are granted in arrival order
+/// }
+/// </code>
+/// <para>Give up after a bounded wait without an exception:</para>
+/// <code language="csharp">
+/// using var attempt = await mutex.TryLockAsync(TimeSpan.FromMilliseconds(100), cancellationToken);
+/// if (!attempt.IsAcquired)
+/// {
+///     return;
+/// }
+/// </code>
+/// </example>
 public sealed class AsyncLock
 {
     private readonly MutexState<Releaser> _state = new();
@@ -181,6 +201,10 @@ public sealed class AsyncLock
     /// <see cref="Releaser.IsAcquired"/> is <see langword="false"/>.
     /// </param>
     /// <returns><see langword="true"/> if the lock was acquired.</returns>
+    /// <remarks>
+    /// Never waits, never queues and never creates a timer. Because ownership is handed directly to the oldest
+    /// waiter on release, this method fails while anyone is queued, even if the lock appears free for a moment.
+    /// </remarks>
     public bool TryLock(out Releaser releaser)
     {
         lock (_state.Sync)

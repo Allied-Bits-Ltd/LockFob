@@ -1,0 +1,96 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/docfx/main/schemas/docfx.schema.json",
+  "metadata": [
+    {
+      "src": [
+        {
+          "files": [
+            "LockFob/LockFob.csproj"
+          ],
+          "src": "../src"
+        }
+      ],
+      "dest": "api",
+      "properties": {
+        "TargetFramework": "net10.0"
+      },
+      "namespaceLayout": "nested",
+      "disableGitFeatures": false,
+      "disableDefaultFilter": false
+    }
+  ],
+  "build": {
+    "content": [
+      {
+        "files": [
+          "api/*.yml",
+          "articles/**/*.md",
+          "articles/**/*.yml",
+          "semantics.md",
+          "testing.md",
+          "building.md",
+          "platform-results.md",
+          "index.md",
+          "toc.yml"
+        ]
+      },
+      {
+        "files": [
+          "CHANGELOG.md"
+        ],
+        "src": ".."
+      },
+      {
+        "files": [
+          "README.md"
+        ],
+        "src": "../benchmarks",
+        "dest": "benchmarks"
+      }
+    ],
+    "resource": [
+      {
+        "files": [
+          "media/**",
+          "LockFob.svg"
+        ]
+      }
+    ],
+    "overwrite": [
+      {
+        "files": [
+          "apidoc/**.md"
+        ]
+      }
+    ],
+    "dest": "_site",
+    "globalMetadata": {
+      "_appName": "LockFob",
+      "_appTitle": "LockFob",
+      "_appFooter": "<span>Copyright (c) Allied Bits Ltd. Licensed under the Apache License, Version 2.0. Made with <a href=\"https://dotnet.github.io/docfx\">docfx</a>.</span>",
+      "_disableContribution": true,
+      "_enableSearch": true,
+      "_gitContribute": {
+        "branch": "main",
+        "apiSpecFolder": "apidoc",
+        "repo": "https://github.com/Allied-Bits-Ltd/LockFob"
+      },
+      "_gitUrlPattern": "github",
+      "_disableSideFilter": true,
+      "_appLogoPath": "LockFob.svg",
+      "_appFaviconPath": "LockFob.svg"
+    },
+    "globalMetadataFiles": [],
+    "fileMetadataFiles": [],
+    "template": [
+      "default",
+      "modern",
+      "lockfob"
+    ],
+    "postProcessors": [ "ExtractSearchIndex" ],
+    "noLangKeyword": false,
+    "keepFileLink": false,
+    "cleanupCacheHistory": false,
+    "disableGitFeatures": false
+  }
+}

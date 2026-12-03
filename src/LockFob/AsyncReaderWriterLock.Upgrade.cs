@@ -128,6 +128,7 @@ public sealed partial class AsyncReaderWriterLock
     /// whose <see cref="UpgradeableReadReleaser.IsAcquired"/> is <see langword="false"/>.
     /// </param>
     /// <returns><see langword="true"/> if upgradeable read access was acquired.</returns>
+    /// <remarks>Never waits, never queues and never creates a timer.</remarks>
     public bool TryUpgradeableReadLock(out UpgradeableReadReleaser releaser)
     {
         lock (_sync)

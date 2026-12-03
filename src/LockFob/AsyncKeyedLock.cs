@@ -25,6 +25,21 @@ namespace LockFob;
 /// waits for itself and never completes. A <see cref="Releaser"/> may be disposed on any thread.</para>
 /// </remarks>
 /// <typeparam name="TKey">The key type.</typeparam>
+/// <example>
+/// <para>Serialize work per customer while different customers proceed in parallel:</para>
+/// <code language="csharp">
+/// var keyed = new AsyncKeyedLock&lt;string&gt;();
+///
+/// using (await keyed.LockAsync("customer-42", cancellationToken))
+/// {
+///     // one holder per key; other keys proceed independently
+/// }
+/// </code>
+/// <para>Compare keys case-insensitively by passing a comparer:</para>
+/// <code language="csharp">
+/// var files = new AsyncKeyedLock&lt;string&gt;(StringComparer.OrdinalIgnoreCase);
+/// </code>
+/// </example>
 public sealed class AsyncKeyedLock<TKey>
     where TKey : notnull
 {
@@ -278,7 +293,11 @@ public sealed class AsyncKeyedLock<TKey>
     /// </param>
     /// <returns><see langword="true"/> if the key was acquired.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is <see langword="null"/>.</exception>
-    /// <remarks>Exceptions thrown by the key comparer propagate from this call.</remarks>
+    /// <remarks>
+    /// Never waits, never queues and never creates a timer. Fails while anyone is queued for
+    /// <paramref name="key"/>, even if the key appears free for a moment. Exceptions thrown by the key comparer
+    /// propagate from this call.
+    /// </remarks>
     public bool TryLock(TKey key, out Releaser releaser)
     {
         if (key is null)

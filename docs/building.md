@@ -71,3 +71,21 @@ and `vswhere.exe` (in `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer`) m
 
 The GitHub Actions workflow (`.github/workflows/ci.yml`, described in [testing.md](testing.md#continuous-integration)) generates a
 throwaway strong-name key in every job and never signs or publishes. Its package artifact is unsigned and not for release.
+
+## Documentation site
+
+The documentation site is built with [docfx](https://dotnet.github.io/docfx/), pinned as a local tool in
+`dotnet-tools.json`. `docs/docfx.json` generates the API reference from the XML documentation of `src/LockFob`
+(the `net10.0` build; both target frameworks share one public API baseline) and combines it with `docs/index.md`,
+the articles in `docs/articles` and the existing documents (`docs/semantics.md`, `docs/testing.md`,
+`docs/building.md`, `docs/platform-results.md`, `CHANGELOG.md`, `benchmarks/README.md`). The site template adds only a
+stylesheet (`docs/lockfob`) to the docfx `modern` template.
+
+```
+pwsh docs/build.ps1          # restore docfx, generate the API metadata, build docs/_site
+pwsh docs/build.ps1 -Serve   # the same, then serve the site at http://localhost:8080
+```
+
+The script treats docfx warnings as errors, so an unresolved cross-reference or a broken link fails it. Generating the
+metadata compiles `src/LockFob`, so the strong-name key must exist (see above). `docs/_site` and `docs/api` are
+generated and git-ignored. The site is not published by CI.
