@@ -192,6 +192,17 @@ public sealed class OrchestratorTests(ConsoleHostFixture console) : IClassFixtur
     }
 
     [Fact]
+    public void DuplicateScenario_IsProblem()
+    {
+        var report = new HostReport { Host = "Console", Variant = "default" };
+        foreach (string name in ConsoleDefault.Scenarios)
+            report.Scenarios.Add(new ScenarioResult { Name = name, Status = ScenarioStatus.Passed });
+        report.Scenarios.Add(new ScenarioResult { Name = FastScenario, Status = ScenarioStatus.Passed });
+        string p = Assert.Single(Expectations.Verify(ConsoleDefault, new HostRun(report, 0, "", null)));
+        Assert.Equal("Console/default duplicate scenario " + FastScenario, p);
+    }
+
+    [Fact]
     public async Task ConsoleDefault_FullRun_HasNoProblems()
     {
         HostRun run = await Launcher().RunAsync(ConsoleDefault, console.Built, TestContext.Current.CancellationToken);

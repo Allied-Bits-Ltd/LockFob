@@ -21,6 +21,8 @@ internal sealed class ProcessLauncher : IHostLauncher
 
     private static readonly string[] HostVariables = ["LOCKFOB_HOST_RESULTS", "LOCKFOB_HOST_VARIANT", "LOCKFOB_HOST_FILTER", "LOCKFOB_HOST_DIAG"];
 
+    private static readonly string[] InheritedRuntimeVariables = ["DOTNET_gcServer", "DOTNET_ThreadPool_ForceMaxWorkerThreads"];
+
     /// <summary>Runtime settings per (host/variant) that the host cannot set for itself after startup.</summary>
     private static readonly Dictionary<string, KeyValuePair<string, string>[]> VariantEnvironment = new(StringComparer.Ordinal)
     {
@@ -82,6 +84,9 @@ internal sealed class ProcessLauncher : IHostLauncher
         }
 
         foreach (string name in HostVariables)
+            psi.Environment.Remove(name);
+        // Runtime knobs that variants set for themselves must not leak in from the test runner's environment.
+        foreach (string name in InheritedRuntimeVariables)
             psi.Environment.Remove(name);
         psi.Environment["LOCKFOB_HOST_RESULTS"] = reportPath;
         psi.Environment["LOCKFOB_HOST_VARIANT"] = entry.Variant;

@@ -34,7 +34,8 @@ internal static class Expectations
 
         var reported = new HashSet<string>(StringComparer.Ordinal);
         foreach (ScenarioResult s in r.Scenarios)
-            reported.Add(s.Name);
+            if (!reported.Add(s.Name))
+                problems.Add($"{id} duplicate scenario {s.Name}");
         foreach (string name in entry.Scenarios)
             if (!reported.Contains(name))
                 problems.Add($"{id} missing scenario {name}");
