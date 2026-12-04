@@ -527,8 +527,11 @@ public sealed partial class AsyncReaderWriterLock
         return false;
     }
 
-    /// <summary>Completes the grants collected under the lock. Call only after leaving the lock.</summary>
-    private static void CompleteGrants(List<Grant>? granted)
+    /// <summary>
+    /// Completes the grants collected under the lock, then keeps the emptied list for the next release. Call only after
+    /// leaving the lock. Never throws.
+    /// </summary>
+    private void CompleteGrants(List<Grant>? granted)
     {
         if (granted is null)
         {
@@ -538,6 +541,15 @@ public sealed partial class AsyncReaderWriterLock
         foreach (var grant in granted)
         {
             grant.Waiter.CompleteGranted(grant.Token, grant.Armed);
+        }
+
+        // Cleared first, so a spare list never keeps a waiter reachable; a list grown by a large reader batch is
+        // dropped. The release write publishes the cleared list; a concurrent return may overwrite it (one is then
+        // collected), and CollectGrantsLocked takes it under _sync, so no list is ever used by two releases at once.
+        if (granted.Capacity <= MaxSpareGrantCapacity)
+        {
+            granted.Clear();
+            Volatile.Write(ref _spareGrants, granted);
         }
     }
 
@@ -838,8 +850,8 @@ public sealed partial class AsyncReaderWriterLock
     }
 
     /// <summary>
-    /// Runs <see cref="GrantLocked"/>, allocating the result list only when the head can be granted.
-    /// Returns <see langword="null"/> if nothing was granted. Caller holds <see cref="_sync"/>.
+    /// Runs <see cref="GrantLocked"/>, taking a result list (the spare one, or a new one) only when the head can be
+    /// granted. Returns <see langword="null"/> if nothing was granted. Caller holds <see cref="_sync"/>.
     /// </summary>
     private List<Grant>? CollectGrantsLocked()
     {
@@ -848,10 +860,17 @@ public sealed partial class AsyncReaderWriterLock
             return null;
         }
 
-        var granted = new List<Grant>();
+        var granted = _spareGrants ?? new List<Grant>();
+        _spareGrants = null;
         GrantLocked(granted);
         return granted;
     }
+
+    /// <summary>The largest grant list kept for reuse (see <see cref="CompleteGrants"/>).</summary>
+    private const int MaxSpareGrantCapacity = 64;
+
+    // An emptied grant list for the next release to fill; taken under _sync, returned by CompleteGrants.
+    private List<Grant>? _spareGrants;
 
 #if NET
     // Idle waiters for reuse, one pool per waiter type; created by the first wait of that type that has to queue.
@@ -975,7 +994,7 @@ public sealed partial class AsyncReaderWriterLock
 
             CompleterDone();
 
-            CompleteGrants(granted);
+            _owner.CompleteGrants(granted);
         }
 
         protected abstract THandle CreateHandle(AsyncReaderWriterLock owner, ulong token);
