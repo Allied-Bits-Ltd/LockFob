@@ -617,7 +617,7 @@ public sealed partial class AsyncReaderWriterLock
             Arm(waiter, timeout, cancellationToken);
         }
 
-        return new ValueTask<THandle>(waiter.Task);
+        return waiter.ValueTask;
     }
 
     /// <summary>
@@ -651,6 +651,7 @@ public sealed partial class AsyncReaderWriterLock
             if (!removed)
             {
                 // If it was granted, nobody will ever see the releaser: release it once it is delivered.
+                waiter.Poison();
                 _ = waiter.Task.ContinueWith(
                     static t => t.Result.Dispose(),
                     CancellationToken.None,
@@ -660,6 +661,7 @@ public sealed partial class AsyncReaderWriterLock
                 // A pending upgrade abandoned by a concurrent release of its upgradeable read acquisition is
                 // faulted (ObjectDisposedException), and nobody will ever see that task either: observe the
                 // exception so it is not reported as unobserved.
+                waiter.Poison();
                 _ = waiter.Task.ContinueWith(
                     static t => _ = t.Exception,
                     CancellationToken.None,
@@ -883,6 +885,8 @@ public sealed partial class AsyncReaderWriterLock
             {
                 WaitArming.Disarm(this, fromCancellationCallback: false);
             }
+
+            CompleterDone();
         }
 
         // Keep in sync with AsyncLock.LockWaiter.Abort; additionally re-runs the grant computation, because
@@ -928,6 +932,8 @@ public sealed partial class AsyncReaderWriterLock
             {
                 WaitArming.Disarm(this, fromCancellationCallback);
             }
+
+            CompleterDone();
 
             CompleteGrants(granted);
         }

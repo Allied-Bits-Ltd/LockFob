@@ -378,6 +378,8 @@ public sealed partial class ReentrantAsyncLock
         {
             WaitArming.Disarm(granted, fromCancellationCallback: false);
         }
+
+        granted.CompleterDone();
     }
 
     /// <summary>
@@ -426,7 +428,7 @@ public sealed partial class ReentrantAsyncLock
             Arm(waiter, timeout, cancellationToken);
         }
 
-        return new ValueTask<Scope?>(waiter.Task);
+        return waiter.ValueTask;
     }
 
     /// <summary>
@@ -466,6 +468,7 @@ public sealed partial class ReentrantAsyncLock
             if (!removed)
             {
                 // If it was granted, nobody will ever see the scope: release it once it is delivered.
+                waiter.Poison();
                 _ = waiter.Task.ContinueWith(
                     static t => t.Result?.Dispose(),
                     CancellationToken.None,
@@ -564,6 +567,8 @@ public sealed partial class ReentrantAsyncLock
             {
                 WaitArming.Disarm(this, fromCancellationCallback);
             }
+
+            CompleterDone();
 
             if (next is not null)
             {

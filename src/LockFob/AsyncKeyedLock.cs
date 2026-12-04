@@ -403,7 +403,7 @@ public sealed class AsyncKeyedLock<TKey>
             Arm(waiter, timeout, cancellationToken);
         }
 
-        return new ValueTask<Releaser>(waiter.Task);
+        return waiter.ValueTask;
     }
 
     /// <summary>
@@ -441,6 +441,7 @@ public sealed class AsyncKeyedLock<TKey>
             if (!removed)
             {
                 // If it was granted, nobody will ever see the releaser: release it once it is delivered.
+                waiter.Poison();
                 _ = waiter.Task.ContinueWith(
                     static t => t.Result.Dispose(),
                     CancellationToken.None,
@@ -500,6 +501,8 @@ public sealed class AsyncKeyedLock<TKey>
         {
             WaitArming.Disarm(granted, fromCancellationCallback: false);
         }
+
+        granted.CompleterDone();
     }
 
     /// <summary>
@@ -686,6 +689,8 @@ public sealed class AsyncKeyedLock<TKey>
             {
                 WaitArming.Disarm(this, fromCancellationCallback);
             }
+
+            CompleterDone();
         }
     }
 }

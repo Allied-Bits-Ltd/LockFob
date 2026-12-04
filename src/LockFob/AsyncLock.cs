@@ -44,6 +44,12 @@ public sealed class AsyncLock
     private readonly MutexState<Releaser> _state = new();
     private readonly TimeProvider _timeProvider;
 
+#if NET
+    // Idle waiters for reuse (.NET only), created by the first wait that has to queue. Guarded by _state.Sync for
+    // creation; the pool has its own lock for renting and returning.
+    private LockWaiterPool? _pool;
+#endif
+
     /// <summary>Creates a lock that uses <see cref="TimeProvider.System"/> for timeouts.</summary>
     public AsyncLock()
         : this(TimeProvider.System)
@@ -241,7 +247,8 @@ public sealed class AsyncLock
 
             if (timeout != TimeSpan.Zero)
             {
-                waiter = new LockWaiter(this) { ThrowOnTimeout = throwOnTimeout };
+                waiter = RentWaiterLocked();
+                waiter.ThrowOnTimeout = throwOnTimeout;
                 _state.Queue.Enqueue(waiter);
             }
         }
@@ -261,7 +268,7 @@ public sealed class AsyncLock
             Arm(waiter, timeout, cancellationToken);
         }
 
-        return new ValueTask<Releaser>(waiter.Task);
+        return waiter.ValueTask;
     }
 
     /// <summary>
@@ -288,6 +295,7 @@ public sealed class AsyncLock
             if (!removed)
             {
                 // If it was granted, nobody will ever see the releaser: release it once it is delivered.
+                waiter.Poison();
                 _ = waiter.Task.ContinueWith(
                     static t => t.Result.Dispose(),
                     CancellationToken.None,
@@ -325,6 +333,8 @@ public sealed class AsyncLock
         {
             WaitArming.Disarm(granted, fromCancellationCallback: false);
         }
+
+        granted.CompleterDone();
     }
 
     /// <summary>
@@ -357,6 +367,59 @@ public sealed class AsyncLock
         /// </summary>
         public void Dispose() => _owner?.Release(_token);
     }
+
+    /// <summary>A pooled waiter if one is idle, else a new one. Caller holds <c>_state.Sync</c>.</summary>
+    private LockWaiter RentWaiterLocked()
+    {
+#if NET
+        _pool ??= new LockWaiterPool();
+        return _pool.TryRent() ?? new LockWaiter(this) { Pool = _pool };
+#else
+        return new LockWaiter(this);
+#endif
+    }
+
+#if NET
+    /// <summary>
+    /// Up to <see cref="Capacity"/> idle waiters of one lock. Waiters come back only when both their consumer and
+    /// their completer are done with them (see <see cref="Waiter{T}"/>); a waiter that is lost (an acquisition that
+    /// is never awaited) is simply collected.
+    /// </summary>
+    private sealed class LockWaiterPool : IWaiterPool<Waiter<Releaser>>
+    {
+        private const int Capacity = 16;
+
+        private readonly SyncLock _sync = new();
+        private readonly LockWaiter?[] _items = new LockWaiter?[Capacity];
+        private int _count;
+
+        public LockWaiter? TryRent()
+        {
+            lock (_sync)
+            {
+                if (_count == 0)
+                {
+                    return null;
+                }
+
+                var waiter = _items[--_count];
+                _items[_count] = null;
+                return waiter;
+            }
+        }
+
+        public void Return(Waiter<Releaser> waiter)
+        {
+            lock (_sync)
+            {
+                if (_count < Capacity)
+                {
+                    _items[_count++] = (LockWaiter)waiter;
+                }
+            }
+        }
+    }
+#endif
 
     private sealed class LockWaiter : Waiter<Releaser>
     {
@@ -407,6 +470,8 @@ public sealed class AsyncLock
             {
                 WaitArming.Disarm(this, fromCancellationCallback);
             }
+
+            CompleterDone();
         }
     }
 }

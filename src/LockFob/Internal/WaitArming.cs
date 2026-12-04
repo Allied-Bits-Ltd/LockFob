@@ -141,8 +141,13 @@ internal static class WaitArming
         var registration = w.Registration;
         w.Registration = default;
 #if NET
-        _ = fromCancellationCallback;
-        registration.Unregister();
+        // False when the callback already ran or is running (or there was none: default registration). A callback
+        // that started on another thread may still be inside Abort, so the waiter must never be reused; when the
+        // disarming party is that callback itself, it touches the waiter no more once Abort returns.
+        if (!registration.Unregister() && registration != default && !fromCancellationCallback)
+        {
+            w.Poison();
+        }
 #else
         if (!fromCancellationCallback)
         {
@@ -154,6 +159,8 @@ internal static class WaitArming
         w.Timer = null;
         if (timer is not null)
         {
+            // A timer callback can be in flight after Dispose: never reuse the waiter.
+            w.Poison();
             try
             {
                 timer.Dispose();
