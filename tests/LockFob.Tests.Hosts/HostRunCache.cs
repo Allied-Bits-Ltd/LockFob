@@ -24,6 +24,7 @@ internal static class HostRunCache
         LauncherKind.IisExpress => new IisExpressLauncher(repoRoot),
         LauncherKind.Browser => new BrowserLauncher(repoRoot),
         LauncherKind.MacApp => new MacAppLauncher(repoRoot),
+        LauncherKind.Simulator => new SimulatorLauncher(repoRoot),
         _ => throw new NotSupportedException($"{entry.Id}: launcher {entry.Launcher} is not implemented."),
     };
 }

@@ -40,7 +40,7 @@ $ErrorActionPreference = 'Stop'
 $portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default', 'Worker/default', 'AspNetCore/default',
     'BlazorWasm/default')
 $windowsOnly = @('WinForms/net10', 'WinForms/net481', 'Wpf/net10', 'Wpf/net481', 'ClassicAspNet/net481', 'Maui/windows')
-$macOnly = @('Maui/maccatalyst')
+$macOnly = @('Maui/maccatalyst', 'Maui/iossimulator')
 $ExpectedHosts = @{
     'local-windows' = $portable + $windowsOnly
     'local-linux'   = $portable
@@ -72,6 +72,8 @@ $AllowedSkips = @{
         # prerequisite reports Xcode too old; once the runner image has Xcode 27.2 the host is built and run again.
         # Whether the runner then provides the GUI session that `open` needs is still unverified.
         'Maui/maccatalyst' = 'Xcode on the hosted runner is older than the Mac Catalyst workload requires'
+        # Same evidence for the iOS workload, which requires the same Xcode as the Mac Catalyst one.
+        'Maui/iossimulator' = 'Xcode on the hosted runner is older than the iOS workload requires'
     }
 }
 
@@ -105,24 +107,33 @@ $HostBuilds = [ordered]@{
                              else { 'IIS Express not installed' }
                          } }
     # Maui/windows is an unpackaged WinUI exe carrying the Windows App SDK; Maui/maccatalyst is an .app bundle (no .pkg)
-    # that MacAppLauncher starts with `open`.
+    # that MacAppLauncher starts with `open`; Maui/iossimulator is an .app bundle built (not published: no .ipa, no
+    # signing) for the iOS Simulator, which SimulatorLauncher installs and runs with `xcrun simctl`.
     'Maui'     = @{ Project = 'tests/hosts/LockFob.Host.Maui/LockFob.Host.Maui.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Maui.exe'
-                    Frameworks = @{ 'windows' = 'net10.0-windows10.0.19041.0'; 'maccatalyst' = 'net10.0-maccatalyst' }
-                    Outputs = @{ 'maccatalyst' = 'LockFob.Host.Maui.app' }
+                    Frameworks = @{ 'windows' = 'net10.0-windows10.0.19041.0'; 'maccatalyst' = 'net10.0-maccatalyst'; 'iossimulator' = 'net10.0-ios' }
+                    Outputs = @{ 'maccatalyst' = 'LockFob.Host.Maui.app'; 'iossimulator' = 'LockFob.Host.Maui.app' }
                     PublishArgs = @{ 'maccatalyst' = @('-p:CreatePackage=false') }
                     Prerequisite = {
                         param($variant)
-                        if ($variant -ne 'maccatalyst') { return $null }
+                        if ($variant -eq 'windows') { return $null }
+                        $platform = if ($variant -eq 'maccatalyst') { 'Mac Catalyst' } else { 'iOS' }
                         $workloads = (& dotnet workload list 2>$null) -join "`n"
                         if ($LASTEXITCODE -ne 0) { throw "dotnet workload list exited with code $LASTEXITCODE" }
-                        if ($workloads -notmatch '(?m)^\s*(maui-maccatalyst|maccatalyst|maui)\s') { return 'maui-maccatalyst workload not installed' }
-                        # The workload refuses to build with an older Xcode ("This version of .NET for MacCatalyst
-                        # (27.2.10000) requires Xcode 27.2"). Raise $MacCatalystMinXcode when the workload moves on.
-                        $MacCatalystMinXcode = [version]'27.2'
+                        $pattern = if ($variant -eq 'maccatalyst') { '(?m)^\s*(maui-maccatalyst|maccatalyst|maui)\s' } else { '(?m)^\s*(maui-ios|ios|maui)\s' }
+                        if ($workloads -notmatch $pattern) { return "the $platform workload (maui-$(if ($variant -eq 'maccatalyst') { 'maccatalyst' } else { 'ios' })) is not installed" }
+                        # The workloads refuse to build with an older Xcode ("This version of .NET for MacCatalyst
+                        # (27.2.10000) requires Xcode 27.2"; the iOS one likewise). Raise $MinXcode when they move on.
+                        $MinXcode = [version]'27.2'
                         $xcode = (& xcodebuild -version 2>$null) -join "`n"
                         if ($LASTEXITCODE -ne 0 -or $xcode -notmatch '(?m)^Xcode (\d+(?:\.\d+)+)') { throw "xcodebuild -version failed: $xcode" }
                         $installed = [version]$Matches[1]
-                        if ($installed -lt $MacCatalystMinXcode) { "Xcode $installed is older than the $MacCatalystMinXcode the Mac Catalyst workload requires" } else { $null }
+                        if ($installed -lt $MinXcode) { return "Xcode $installed is older than the $MinXcode the $platform workload requires" }
+                        if ($variant -eq 'iossimulator') {
+                            $runtimes = (& xcrun simctl list runtimes available 2>$null) -join "`n"
+                            if ($LASTEXITCODE -ne 0) { throw "xcrun simctl list runtimes exited with code $LASTEXITCODE" }
+                            if ($runtimes -notmatch '(?m)^iOS ') { return 'no iOS Simulator runtime installed' }
+                        }
+                        $null
                     } }
     'BlazorWasm' = @{ Project = 'tests/hosts/LockFob.Host.BlazorWasm/LockFob.Host.BlazorWasm.csproj'; Kind = 'wasm'; Output = 'wwwroot' }
 }
@@ -229,8 +240,17 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
             & dotnet publish $project -c $Configuration -r $rid -o $outDir --nologo | Out-Host
         }
         elseif ($spec.Kind -eq 'site') {
-            Write-Host "==> $name : dotnet publish (classic ASP.NET site) -> $outDir"
-            & dotnet publish $project -c $Configuration -o (Join-Path $outDir 'bin') --nologo | Out-Host
+            # Classic ASP.NET verifies strong-name signatures (no full-trust bypass), so it cannot load the public-signed
+            # assemblies of an ordinary build. The site is built fully signed with a throwaway key made for this build:
+            # a different public key token than the release, which does not matter inside the test site.
+            . (Join-Path $PSScriptRoot 'StrongName.ps1')
+            $siteKey = Join-Path ([IO.Path]::GetTempPath()) "lockfob-site-$([guid]::NewGuid().ToString('N')).snk"
+            [IO.File]::WriteAllBytes($siteKey, (New-StrongNameKeyPair).PrivateBlob)
+            try {
+                Write-Host "==> $name : dotnet publish (classic ASP.NET site, fully signed with a throwaway key) -> $outDir"
+                & dotnet publish $project -c $Configuration -o (Join-Path $outDir 'bin') --nologo "-p:LockFobKeyFile=$siteKey" | Out-Host
+            }
+            finally { Remove-Item -Force $siteKey -ErrorAction SilentlyContinue }
         }
         elseif ($spec.Kind -eq 'wasm') {
             Write-Host "==> $name : dotnet publish (Blazor WebAssembly) -> $outDir"
@@ -241,8 +261,17 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
                 # One RID for this Mac (a universal build doubles the work), e.g. maccatalyst-arm64.
                 $extraArgs += @('-r', ((Get-Rid) -replace '^osx-', 'maccatalyst-'))
             }
-            Write-Host "==> $name : dotnet publish ($framework) -> $outDir"
-            & dotnet publish $project -c $Configuration -f $framework -o $outDir --nologo @extraArgs | Out-Host
+            if ($framework -like '*-ios') {
+                # A simulator build of this Mac's architecture, e.g. iossimulator-arm64. Built, not published: publishing
+                # an iOS app makes a signed .ipa for devices. The .app bundle is collected from bin below.
+                $rid = (Get-Rid) -replace '^osx-', 'iossimulator-'
+                Write-Host "==> $name : dotnet build ($framework, $rid) -> $outDir"
+                & dotnet build $project -c $Configuration -f $framework -r $rid --nologo @extraArgs | Out-Host
+            }
+            else {
+                Write-Host "==> $name : dotnet publish ($framework) -> $outDir"
+                & dotnet publish $project -c $Configuration -f $framework -o $outDir --nologo @extraArgs | Out-Host
+            }
         }
         else {
             Write-Host "==> $name : dotnet publish -> $outDir"
@@ -255,12 +284,13 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
     }
     if ($code -ne 0) { return @{ Status = 'failed'; Path = $null; Reason = "dotnet publish exited with code $code" } }
     if ($outputName -like '*.app' -and -not (Test-Path $output)) {
-        # A Mac Catalyst publish with CreatePackage=false leaves the .app bundle in the project's bin folder, not in -o,
-        # and names it after ApplicationTitle (e.g. "LockFob MAUI host.app"); it is copied under the expected name.
+        # A Mac Catalyst publish with CreatePackage=false, and an iOS Simulator build, leave the .app bundle in the
+        # project's bin folder, not in -o, named after ApplicationTitle (e.g. "LockFob MAUI host.app"); it is copied
+        # under the expected name.
         $built = Get-ChildItem -Path (Join-Path (Split-Path $project) "bin/$Configuration/$framework") -Recurse -Directory `
                      -Filter '*.app' -ErrorAction SilentlyContinue |
                  Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-        if ($built) { Copy-Item -Recurse -Force $built.FullName $output }
+        if ($built) { New-Item -ItemType Directory -Force $outDir | Out-Null; Copy-Item -Recurse -Force $built.FullName $output }
     }
     if ($spec.Kind -eq 'site') {
         $config = Join-Path $outDir "bin/$($spec.Output).config"

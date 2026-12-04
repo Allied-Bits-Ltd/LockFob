@@ -7,8 +7,8 @@ using LockFob.HostScenarios;
 namespace LockFob.Host.Maui;
 
 /// <summary>
-/// Process-wide harness state of the MAUI host: the platform entry points (WinUI application, Mac Catalyst app
-/// delegate) and the page share one <see cref="UiHost"/>.
+/// Process-wide harness state of the MAUI host: the platform entry points (WinUI application, Mac Catalyst and
+/// iOS app delegates) and the page share one <see cref="UiHost"/>.
 /// </summary>
 internal static class MauiHost
 {
@@ -23,6 +23,12 @@ internal static class MauiHost
     public const string Variant = "maccatalyst";
 
     /// <summary>The UIKit main thread's context (installed by the .NET for Mac Catalyst runtime).</summary>
+    public const string ExpectedContextType = "UIKit.UIKitSynchronizationContext";
+#elif IOS
+    /// <summary>The variant: this build targets the iOS Simulator.</summary>
+    public const string Variant = "iossimulator";
+
+    /// <summary>The UIKit main thread's context (installed by the .NET for iOS runtime).</summary>
     public const string ExpectedContextType = "UIKit.UIKitSynchronizationContext";
 #endif
 
