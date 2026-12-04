@@ -96,8 +96,8 @@ Host-application tests also run shared scenarios inside real applications: conso
 restricted thread pool), Native AOT, worker, ASP.NET Core, Blazor WebAssembly in a headless browser, WinForms and WPF
 on .NET 10 and .NET Framework 4.8.1, classic ASP.NET, and MAUI. They check, for example, that a waiter released from
 a thread-pool thread resumes on its UI or request context. The Native AOT host has passed on Windows x64, Linux
-x64 and arm64, and macOS arm64. The MAUI host has passed on Windows and, as Mac Catalyst, on a macOS arm64 machine
-(not yet on CI, where the hosted runner's Xcode is too old). See [docs/testing.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/testing.md) for
+x64 and arm64, and macOS arm64. The MAUI host has passed on Windows and, as Mac Catalyst and in the iOS Simulator, on a
+macOS arm64 machine (not yet on CI, where the hosted runner's Xcode is too old). See [docs/testing.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/testing.md) for
 what each layer covers, and [docs/platform-results.md](https://github.com/Allied-Bits-Ltd/LockFob/blob/main/docs/platform-results.md) for the
 results per machine.
 

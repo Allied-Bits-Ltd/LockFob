@@ -107,6 +107,7 @@ that machine for the reason given; it is not a library failure.
 | ClassicAspNet/net481 | pass (17) | n/a | n/a | n/a |
 | Maui/windows | pass (17) | n/a | n/a | n/a |
 | Maui/maccatalyst | n/a | n/a | n/a | pass (17) ¹ |
+| Maui/iossimulator | n/a | n/a | n/a | pass (17) ² |
 | Orchestrator total (`LockFob.Tests.Hosts`) | 303: 285 passed, 18 skipped, 0 failed | 303: 177 passed, 126 skipped, 0 failed | 303: 177 passed, 126 skipped, 0 failed | 304: 196 passed, 108 skipped, 0 failed ¹ |
 
 "n/a": the variant is not expected on that OS, so its rows are skipped ("runs only on Windows/macOS"). The totals
@@ -120,6 +121,15 @@ four machines.
    collects the `.app` bundle from the project's `bin` folder. The app then launched through `open`, reported
    `UIKit.UIKitSynchronizationContext`, and passed all 17 scenarios. The 0e70c1a run had failed here on the Xcode
    26.0 requirement; that run's macOS total was 303: 177 passed, 108 skipped, 18 failed.
+2. Added on 2026-12-04 (branch `release-signing-and-ios`, commit `4ba3e11`), with the `maui-ios` workload installed
+   on the macOS host: the MAUI host built for the iOS Simulator (`iossimulator-arm64`, iOS 27.2 SDK) ran on a
+   simulator device that `SimulatorLauncher` created with the newest runtime, iOS 27.2. It reported
+   `UIKit.UIKitSynchronizationContext` and `dynamicCode` false (no runtime code generation, as on iOS devices), and
+   passed all 17 scenarios. With the catalog's 18 new rows the macOS total was 322: 214 passed, 108 skipped, 0
+   failed. Every host in that run was a public-signed build (see [building.md](building.md#strong-naming)). The
+   Windows rerun at the same commit passed as well, 322: 286 passed, 36 skipped (the two macOS-only variants), 0
+   failed, with the ClassicAspNet site built fully signed with a throwaway key (classic ASP.NET rejects public-signed
+   assemblies: "Strong name signature could not be verified").
 
 SDKs: Windows and both Linux hosts 10.0.115, macOS 10.0.404. Runtimes: every machine ran .NET 10.0.15. BlazorWasm
 ran the .NET 10.0.15 WebAssembly runtime, single-threaded, on every machine. The `net481` hosts ran .NET Framework
@@ -140,4 +150,7 @@ ILCompiler package flagged by `NU1903` on macOS), and Maui/maccatalyst failed on
   helper is not set up). On `hosts-macos` every row except Maui/maccatalyst passed; Maui/maccatalyst cannot be built
   there (newest Xcode on `macos-latest` is 26.6, the workload requires 27.2) and is allow-listed for `ci-macos` while
   that holds, so Mac Catalyst has run only on the macOS arm64 host, not on CI.
-- Android and iOS hosts: deferred, not part of this version.
+- iOS on a physical device (needs provisioning and signing) and on CI (the hosted runner's Xcode is too old for the
+  iOS workload, as for Mac Catalyst). The iOS host has run only in the iOS Simulator on the macOS arm64 host.
+- The iOS Simulator timeout path (`simctl terminate`): the app ran and exited normally.
+- Android: not yet run.
