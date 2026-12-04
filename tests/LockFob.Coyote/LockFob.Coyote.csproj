@@ -16,7 +16,8 @@
     <PackageReference Include="Microsoft.Coyote.Test" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\LockFob\LockFob.csproj" />
+    <!-- The Coyote build of the sources: the same code with a Monitor as the internal lock (see that project). -->
+    <ProjectReference Include="..\..\src\LockFob.CoyoteBuild\LockFob.CoyoteBuild.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
   <!-- Coyote binary rewriting. Always starts from fresh copies (never double-rewrites) and only touches the

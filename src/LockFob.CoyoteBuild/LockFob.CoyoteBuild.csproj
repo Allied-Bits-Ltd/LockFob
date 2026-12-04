@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test-only build of the LockFob sources for the Coyote tests (tests/LockFob.Coyote): the same assembly name and
+       code, but with LOCKFOB_MONITOR_SYNC defined, so the internal lock is a Monitor (lock on an object) instead of
+       System.Threading.Lock. Coyote controls Monitor but not System.Threading.Lock: with the latter, a scheduling
+       point that Coyote inserts while a task holds the lock (at an Interlocked operation, for example) lets another
+       task block on that lock for real, and the test hangs. Mutual exclusion is the same with either lock. Own
+       bin/obj folders; never packed or shipped. -->
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <AssemblyName>LockFob</AssemblyName>
+    <RootNamespace>LockFob</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <DefineConstants>$(DefineConstants);LOCKFOB_MONITOR_SYNC</DefineConstants>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../LockFob/**/*.cs" Exclude="../LockFob/obj/**;../LockFob/bin/**" />
+  </ItemGroup>
+</Project>

@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/LockFob/LockFob.csproj" />
+    <Project Path="src/LockFob.CoyoteBuild/LockFob.CoyoteBuild.csproj" />
     <Project Path="src/LockFob.Hooked/LockFob.Hooked.csproj" />
   </Folder>
   <Folder Name="/tests/">

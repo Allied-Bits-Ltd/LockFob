@@ -1,6 +1,7 @@
 // Copyright (c) Allied Bits Ltd.
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using LockFob.Internal;
 
@@ -41,8 +42,25 @@ namespace LockFob;
 /// </example>
 public sealed class AsyncLock
 {
+    // Bit 0 of _word: held. Bit 1: waiters are queued. Bits 2..63: the token (sequence number) of the latest
+    // acquisition, which is the current holder's token while held. Tokens are monotonic and never 0.
+    private const long HeldBit = 1;
+    private const long WaitersBit = 2;
+
+    // Only Sync and Queue are used: the holder lives in _word.
     private readonly MutexState<Releaser> _state = new();
     private readonly TimeProvider _timeProvider;
+
+    /// <summary>
+    /// The lock's state word (held bit, waiters bit, holder token). Lock-free fast paths: an acquisition of a free
+    /// lock with no waiters (one compare-and-swap) and a release by the holder when no waiters are queued (one
+    /// compare-and-swap). Everything else (queuing, hand-off, removing a waiter) runs under <c>_state.Sync</c>.
+    /// While <see cref="WaitersBit"/> is set no fast path can succeed (both require it clear), so only code holding
+    /// <c>_state.Sync</c> changes the word; it is set (under the lock) only while the lock is held and cleared when
+    /// the last waiter leaves the queue. A release hands off to the oldest waiter, so the lock is never free while
+    /// waiters are queued and nobody barges past them.
+    /// </summary>
+    private long _word;
 
 #if NET
     // Idle waiters for reuse (.NET only), created by the first wait that has to queue.
@@ -65,16 +83,7 @@ public sealed class AsyncLock
 
     /// <summary>Gets a value indicating whether the lock is currently held.</summary>
     /// <remarks>The value is a snapshot and may be stale as soon as it is returned.</remarks>
-    public bool IsHeld
-    {
-        get
-        {
-            lock (_state.Sync)
-            {
-                return !_state.IsFree;
-            }
-        }
-    }
+    public bool IsHeld => (Volatile.Read(ref _word) & HeldBit) != 0;
 
     /// <summary>Acquires the lock asynchronously, waiting in FIFO order if it is held.</summary>
     /// <param name="cancellationToken">A token that cancels the wait.</param>
@@ -184,7 +193,9 @@ public sealed class AsyncLock
         bool grantable;
         lock (_state.Sync)
         {
-            StateDump.AppendMutexLocked(sb, _state, out grantable);
+            long word = Volatile.Read(ref _word);
+            bool held = (word & HeldBit) != 0;
+            StateDump.AppendMutex(sb, held ? TokenOf(word) : 0, _state.Queue.Count, out grantable);
         }
 
         return new StateDump(sb.ToString(), grantable);
@@ -212,17 +223,53 @@ public sealed class AsyncLock
     /// </remarks>
     public bool TryLock(out Releaser releaser)
     {
-        lock (_state.Sync)
+        if (TryAcquireFast(out ulong token))
         {
-            if (_state.TryAcquireLocked(out ulong token))
-            {
-                releaser = new Releaser(this, token);
-                return true;
-            }
+            releaser = new Releaser(this, token);
+            return true;
         }
 
         releaser = default;
         return false;
+    }
+
+    private static ulong TokenOf(long word) => (ulong)word >> 2;
+
+    private static long HeldWord(ulong token) => (long)(token << 2) | HeldBit;
+
+    /// <summary>
+    /// Acquires iff the lock is free and no waiter is queued (no barging), with a compare-and-swap; needs no lock.
+    /// </summary>
+    private bool TryAcquireFast(out ulong token)
+    {
+        long word = Volatile.Read(ref _word);
+        while ((word & (HeldBit | WaitersBit)) == 0)
+        {
+            ulong next = TokenOf(word) + 1;
+            long seen = Interlocked.CompareExchange(ref _word, HeldWord(next), word);
+            if (seen == word)
+            {
+                token = next;
+                return true;
+            }
+
+            word = seen;
+        }
+
+        token = 0;
+        return false;
+    }
+
+    /// <summary>Clears <see cref="WaitersBit"/> once the queue is empty. Caller holds <c>_state.Sync</c>.</summary>
+    private void OnWaiterRemovedLocked()
+    {
+        if (_state.Queue.IsEmpty)
+        {
+            // While the bit is set only holders of _state.Sync change the word, so a plain write loses nothing.
+            long word = Volatile.Read(ref _word);
+            Debug.Assert((word & WaitersBit) != 0, "Waiters were queued, so the waiters bit must be set.");
+            Volatile.Write(ref _word, word & ~WaitersBit);
+        }
     }
 
     /// <summary>
@@ -236,28 +283,53 @@ public sealed class AsyncLock
             return new ValueTask<Releaser>(Task.FromCanceled<Releaser>(cancellationToken));
         }
 
-        LockWaiter? waiter = null;
-        lock (_state.Sync)
+        if (TryAcquireFast(out ulong token))
         {
-            if (_state.TryAcquireLocked(out ulong token))
-            {
-                return new ValueTask<Releaser>(new Releaser(this, token));
-            }
-
-            if (timeout != TimeSpan.Zero)
-            {
-                waiter = RentWaiterLocked();
-                waiter.ThrowOnTimeout = throwOnTimeout;
-                _state.Queue.Enqueue(waiter);
-            }
+            return new ValueTask<Releaser>(new Releaser(this, token));
         }
 
-        if (waiter is null)
+        if (timeout == TimeSpan.Zero)
         {
-            // Zero timeout and the lock is not available: fail immediately.
+            // Zero timeout and the lock is not available: fail immediately, without a waiter or a timer.
             return throwOnTimeout
                 ? new ValueTask<Releaser>(Task.FromException<Releaser>(new TimeoutException()))
                 : default;
+        }
+
+        LockWaiter waiter;
+        lock (_state.Sync)
+        {
+            // Rented first: nothing may throw between setting the waiters bit and enqueuing (the bit must never be
+            // set over an empty queue). In the rare case that the lock is taken below instead, the waiter is dropped.
+            waiter = RentWaiterLocked();
+            while (true)
+            {
+                long word = Volatile.Read(ref _word);
+                if ((word & (HeldBit | WaitersBit)) == 0)
+                {
+                    // Released in the meantime, and nobody is queued (queuing needs this lock): take it.
+                    ulong next = TokenOf(word) + 1;
+                    if (Interlocked.CompareExchange(ref _word, HeldWord(next), word) == word)
+                    {
+                        return new ValueTask<Releaser>(new Releaser(this, next));
+                    }
+
+                    continue;
+                }
+
+                Debug.Assert((word & HeldBit) != 0, "The lock is never free while waiters are queued.");
+                if ((word & WaitersBit) == 0 && Interlocked.CompareExchange(ref _word, word | WaitersBit, word) != word)
+                {
+                    // The holder released (fast) in the meantime: look again.
+                    continue;
+                }
+
+                // Held, and the waiters bit is set: from here the holder's release takes the slow path (this lock).
+                break;
+            }
+
+            waiter.ThrowOnTimeout = throwOnTimeout;
+            _state.Queue.Enqueue(waiter);
         }
 
         TestHooks.Hit(HookPoint.AfterEnqueue, waiter);
@@ -289,6 +361,10 @@ public sealed class AsyncLock
             lock (_state.Sync)
             {
                 removed = _state.Queue.Remove(waiter);
+                if (removed)
+                {
+                    OnWaiterRemovedLocked();
+                }
             }
 
             if (!removed)
@@ -309,17 +385,51 @@ public sealed class AsyncLock
     // Keep in sync with AsyncKeyedLock<TKey>.Release.
     private void Release(ulong token)
     {
-        Waiter<Releaser>? granted;
+        if (token == 0)
+        {
+            return;
+        }
+
+        // Fast path: held by this token and nobody queued. A stale or repeated release fails the comparison.
+        long held = HeldWord(token);
+        if (Interlocked.CompareExchange(ref _word, held & ~HeldBit, held) == held)
+        {
+            return;
+        }
+
+        Waiter<Releaser> granted;
         ulong grantedToken;
         bool armed;
         lock (_state.Sync)
         {
-            if (!_state.ReleaseLocked(token, out granted, out grantedToken) || granted is null)
+            while (true)
             {
-                return;
-            }
+                long word = Volatile.Read(ref _word);
+                if ((word & HeldBit) == 0 || TokenOf(word) != token)
+                {
+                    // Stale or repeated release: this releaser's acquisition no longer holds the lock.
+                    return;
+                }
 
-            armed = granted.Armed;
+                if ((word & WaitersBit) == 0)
+                {
+                    // The last waiter left (cancelled or timed out) after the fast path looked: plain release.
+                    if (Interlocked.CompareExchange(ref _word, word & ~HeldBit, word) == word)
+                    {
+                        return;
+                    }
+
+                    continue;
+                }
+
+                // Hand-off to the oldest waiter under a new token. The waiters bit is set, so nobody else changes
+                // the word now (see _word).
+                granted = _state.Queue.Dequeue();
+                grantedToken = token + 1;
+                Volatile.Write(ref _word, HeldWord(grantedToken) | (_state.Queue.IsEmpty ? 0 : WaitersBit));
+                armed = granted.Armed;
+                break;
+            }
         }
 
         TestHooks.Hit(HookPoint.BeforeComplete, granted);
@@ -400,6 +510,10 @@ public sealed class AsyncLock
             {
                 removed = _owner._state.Queue.Remove(this);
                 armed = removed && Armed;
+                if (removed)
+                {
+                    _owner.OnWaiterRemovedLocked();
+                }
             }
 
             if (!removed)
