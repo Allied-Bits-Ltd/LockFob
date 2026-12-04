@@ -30,7 +30,7 @@ if ($others.Count -gt 0) { throw "Unexpected files in ${dir}: $($others.Name -jo
 
 & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'verify-package.ps1') -Artifacts $dir -Version $version
 if ($LASTEXITCODE -ne 0) { throw 'Package verification failed.' }
-$v = & dotnet nuget verify --signatures $nupkg 2>&1
+$v = & dotnet nuget verify --all $nupkg 2>&1
 if ($LASTEXITCODE -ne 0) { $v | ForEach-Object { Write-Host $_ }; throw "$(Split-Path -Leaf $nupkg) is not signed or its signature is not valid." }
 
 Write-Host ''

@@ -175,7 +175,10 @@ jobs:
         run: dotnet workload install maui-windows
 
       # ClassicAspNet is skipped (allow-listed in test-hosts.ps1) only when the runner has no IIS Express.
+      # A step timeout below the job's: if the tests hang, this step fails and the upload step below still runs, so
+      # the logs, diagnostics and host reports of the hung run are kept (a job timeout discards them).
       - name: Host application tests
+        timeout-minutes: 15
         run: pwsh build/test-hosts.ps1 -Environment ci-windows
 
       - name: Upload host reports and test results
@@ -214,7 +217,10 @@ jobs:
             exit 1
           fi
 
+      # A step timeout below the job's: if the tests hang, this step fails and the upload step below still runs, so
+      # the logs, diagnostics and host reports of the hung run are kept (a job timeout discards them).
       - name: Host application tests
+        timeout-minutes: 15
         run: pwsh build/test-hosts.ps1 -Environment ci-linux
 
       - name: Upload host reports and test results
@@ -255,7 +261,10 @@ jobs:
         run: dotnet workload install maui-maccatalyst
 
       # Maui/maccatalyst needs a GUI session for `open`; unverified on hosted runners (see test-hosts.ps1, ci-macos).
+      # A step timeout below the job's: if the tests hang, this step fails and the upload step below still runs, so
+      # the logs, diagnostics and host reports of the hung run are kept (a job timeout discards them).
       - name: Host application tests
+        timeout-minutes: 15
         run: pwsh build/test-hosts.ps1 -Environment ci-macos
 
       - name: Upload host reports and test results

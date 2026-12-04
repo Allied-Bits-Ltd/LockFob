@@ -5,14 +5,14 @@
   Authenticode- and NuGet-signed. build/publish.ps1 uploads the result.
 
 .DESCRIPTION
-  Windows only (sn.exe, the certificate store). Steps:
+  Windows only (sn.exe, Authenticode). Steps:
     1. Refuses a working tree with uncommitted changes or untracked files (unless -Dirty): the package records the
        commit it was built from.
     2. Checks that the private key pair matches the committed public key (build/LockFob.public.snk).
     3. Deletes src/LockFob/bin/Release and obj/Release, then builds src/LockFob in Release with the private key.
     4. Verifies the full strong-name signature of every LockFob.dll with sn.exe -vf.
-    5. Signs and packs with build/sign.ps1 -Stage All (needs LOCKFOB_SIGN_CERT_THUMBPRINT; with a hardware token,
-       unlock it first), or only packs with -NoSign.
+    5. Signs and packs with build/sign.ps1 -Stage All -Require, which calls the private signing commands outside the
+       repository (C:\Tools\sign_pe.cmd and C:\Tools\sign_nuget.cmd by default), or only packs with -NoSign.
     6. Checks the package with build/verify-package.ps1.
     7. After a signed run from a clean tree, creates the local branch release/v<version> and the tag v<version> at
        the built commit unless they exist. Nothing is pushed.
@@ -93,10 +93,7 @@ if ($NoSign) {
     Invoke-Checked 'Packing' { dotnet pack $project -c Release --no-build -o $out -nologo }
     Write-Host 'The package is not signed (-NoSign).'
 } else {
-    if ([string]::IsNullOrWhiteSpace($env:LOCKFOB_SIGN_CERT_THUMBPRINT)) {
-        throw 'LOCKFOB_SIGN_CERT_THUMBPRINT is not set; set it to the code-signing certificate thumbprint or use -NoSign.'
-    }
-    Invoke-Checked 'Signing' { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'sign.ps1') -Stage All -Artifacts $out -Project $project }
+    Invoke-Checked 'Signing' { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'sign.ps1') -Stage All -Require -Artifacts $out -Project $project }
 }
 Invoke-Checked 'Package verification' { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'verify-package.ps1') -Artifacts $out -Version $version }
 
