@@ -49,8 +49,8 @@ written by the same people as the code.
 ### Coyote systematic testing (`tests/LockFob.Coyote`, net10.0 only)
 
 See [Systematic testing](#systematic-testing) below: Microsoft Coyote explores task schedules of a few small
-scenarios on a rewritten copy of the library. It is a bug-finder with documented blind spots (it does not control
-`lock` blocks, real timers or some task APIs).
+scenarios on a rewritten copy of the library (built with a `Monitor` as the internal lock, which Coyote controls).
+It is a bug-finder with documented blind spots (it does not control real timers or some task APIs).
 
 ### Stress runner with watchdog (`tests/LockFob.Stress`)
 
@@ -256,18 +256,25 @@ listed in [platform-results.md](platform-results.md), not on every platform the 
 Spike: Microsoft Coyote 1.7.11 (`Microsoft.Coyote`, `Microsoft.Coyote.Test`, local tool `microsoft.coyote.cli`
 via `dotnet-tools.json`), project `tests/LockFob.Coyote` (net10.0 only).
 
-**How it runs.** An MSBuild target (`CoyoteRewrite`) copies fresh `LockFob.dll` and `LockFob.Coyote.dll` into the
-Coyote project's own output directory and runs `dotnet coyote rewrite` on those copies. Other projects and
+**How it runs.** The tests reference `src/LockFob.CoyoteBuild`: the same sources, built as `LockFob.dll` with
+`LOCKFOB_MONITOR_SYNC` defined, so the internal lock is a `Monitor` (`lock` on an object) instead of
+`System.Threading.Lock`. Coyote rewrites `Monitor`, `Interlocked` and `Volatile` into controlled versions but has no
+counterpart for `System.Threading.Lock`: with it, a scheduling point Coyote inserts at an `Interlocked` call made
+while a task holds the lock lets another task block on that lock for real, and the test hangs (observed when
+`AsyncLock` gained its lock-free fast path). Mutual exclusion is the same with either lock. An MSBuild target
+(`CoyoteRewrite`) copies fresh `LockFob.dll` and `LockFob.Coyote.dll` into the Coyote project's own output
+directory and runs `dotnet coyote rewrite` on those copies. Other projects and
 `src/LockFob/bin` are never touched (verified: the shipped output has no Coyote rewriting types). Tests use
 `TestingEngine` with 100 iterations each, fixed seed, `FakeTimeProvider` for all time.
 
-**Result: Coyote controls task/continuation scheduling between critical sections, with caveats.**
+**Result: Coyote controls task/continuation scheduling, and (with the `Monitor` build) the critical sections and
+atomic operations inside them, with caveats.**
 
 | Test | Iterations | Result |
 | --- | --- | --- |
-| `Mutex_ForkJoin_NoOverlap` (3 workers, `AsyncLock`) | 100 (95 unique schedules) | 0 bugs |
-| `Keyed_CancelVsGrant_NoLeak` (cancel racing release, `AsyncKeyedLock`) | 100 (73 unique) | 0 bugs |
-| `Timeout_VsGrant_NoLeak` (timed wait vs release vs fake-clock advance) | 100 (67 unique) | 0 bugs |
+| `Mutex_ForkJoin_NoOverlap` (3 workers, `AsyncLock`) | 100 (100 unique schedules) | 0 bugs |
+| `Keyed_CancelVsGrant_NoLeak` (cancel racing release, `AsyncKeyedLock`) | 100 (88 unique) | 0 bugs |
+| `Timeout_VsGrant_NoLeak` (timed wait vs release vs fake-clock advance) | 100 (88 unique) | 0 bugs |
 | `Deliberate_Bug_IsFound` (test double that skips the lock for one worker) | 100 | bug found |
 
 Deliberate library mutation (temporary, reverted, never committed): in `MutexState.ReleaseLocked`, handing off to
@@ -283,10 +290,12 @@ the interleavings of those callbacks with lock operations were explored.
 **Not controlled / caveats** (evidence: Coyote's "uncontrolled invocations" report and inspection of the rewritten
 assemblies):
 
-- `System.Threading.Lock` and `lock`/`Monitor` are not rewritten (no Monitor/Lock support in `Microsoft.Coyote.dll`;
-  `EnterScope` remains a plain call in the rewritten `LockFob.dll`). This was harmless in the scenarios run: Coyote runs one
-  controlled task at a time and, by observation of the code, no `lock` block in `src/LockFob` contains an `await`
-  (waiters are completed after leaving the monitor, see `MutexState`), so the monitor was never contended. Coyote therefore explores interleavings only BETWEEN critical sections, not inside them.
+- `System.Threading.Lock` is not rewritten (Coyote has no counterpart for it), which is why the tests use the
+  `Monitor` build. In the rewritten `LockFob.dll` of that build, the type references to `Monitor`, `Interlocked` and
+  `Volatile` point to `Microsoft.Coyote.Rewriting.Types.Threading` (checked with a metadata reader), so Coyote also
+  explores interleavings inside critical sections and at the lock-free fast paths' atomic operations. (Earlier runs,
+  against the `System.Threading.Lock` build, explored only interleavings between critical sections: 95, 73 and 67
+  unique schedules.)
 - `ExecutionContext.SuppressFlow/RestoreFlow` (used when arming CT registrations/timers) are reported uncontrolled;
   they are not scheduling points.
 - `Task.WhenAll(params ReadOnlySpan<Task>)` (the .NET 10 overload) is reported uncontrolled; tests must pass arrays.
