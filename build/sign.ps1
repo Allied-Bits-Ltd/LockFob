@@ -17,7 +17,8 @@
 
   Checks after signing:
     PE files   Get-AuthenticodeSignature reports Valid, the signer is Allied Bits Ltd., and a timestamp is present.
-    Packages   dotnet nuget verify --signatures passes, and each lib/*/LockFob.dll inside carries a valid Authenticode
+    Packages   dotnet nuget verify --all passes with an Allied Bits Ltd. author signature and a timestamp, and each
+               lib/*/LockFob.dll inside carries a valid Authenticode
                signature from Allied Bits Ltd.
 
   When neither command exists, the script prints "signing skipped" and exits 0, so unsigned builds still work;
@@ -92,9 +93,15 @@ function Test-PeSignature([string]$File) {
     return $null
 }
 
+# A problem with the package's NuGet signature, or $null when it is valid, by Allied Bits Ltd. and timestamped.
+# (dotnet nuget verify takes --all; -Signatures is nuget.exe's spelling.)
 function Test-PackageSignature([string]$File) {
-    $out = & dotnet nuget verify --signatures $File 2>&1
-    if ($LASTEXITCODE -ne 0) { return "dotnet nuget verify failed: $(($out | Select-Object -Last 3) -join ' ')" }
+    $out = @(& dotnet nuget verify --all -v detailed $File 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { return "dotnet nuget verify failed: $(($out | Where-Object { $_ -match 'error' } | Select-Object -First 2) -join ' ')" }
+    $text = $out -join "`n"
+    if ($text -notmatch '(?m)^Signature type: Author') { return 'no author signature' }
+    if ($text -notmatch "Subject Name: [^`n]*$([regex]::Escape($ExpectedSigner))") { return 'the author signature is not by Allied Bits Ltd.' }
+    if ($text -notmatch '(?m)^\s*Timestamp: ') { return 'no timestamp' }
     return $null
 }
 

@@ -58,7 +58,8 @@ the result is checked:
 
 - `LockFob.dll` (every target framework): `Get-AuthenticodeSignature` reports a valid signature by Allied Bits Ltd.
   with a timestamp.
-- `.nupkg`: `dotnet nuget verify --signatures` passes, and each `lib/*/LockFob.dll` inside carries such a signature.
+- `.nupkg`: `dotnet nuget verify --all` passes, with an author signature by Allied Bits Ltd. and a timestamp, and
+  each `lib/*/LockFob.dll` inside carries such an Authenticode signature.
   Symbols packages (`.snupkg`) are not signed.
 
 When the commands are not found, `sign.ps1` prints "signing skipped" and exits 0, so unsigned builds still work;
