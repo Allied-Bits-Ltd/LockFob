@@ -22,9 +22,8 @@ All notable changes to this project are documented in this file. The format is b
   return the same handle again); a `Task` made with `AsTask()` from a pending request completes one thread-pool hop
   after the grant instead of at the grant (the `ValueTask` itself still completes at the grant). Blocking with
   `.Result` on a pending request still works, and cancellation still faults with `TaskCanceledException`.
-- `AsyncLock` takes and releases an uncontended lock with one compare-and-swap each instead of two monitor round
-  trips (on every target framework): uncontended lock/unlock went from 44.8 to 29.4 ns on Apple M1. Waiting,
-  hand-off and FIFO order are unchanged; the waiters' path still runs under the lock.
+- `AsyncLock` acquires and releases an uncontended lock lock-free (one compare-and-swap each): uncontended
+  lock/unlock is about a third faster (44.8 ns to 29.4 ns on Apple M1). Waiting, hand-off and FIFO order are unchanged.
 - The assembly version stays 1.0.0.0; the package version is 1.1.0. See `docs/semantics.md`, "Value tasks and
   allocation".
 
