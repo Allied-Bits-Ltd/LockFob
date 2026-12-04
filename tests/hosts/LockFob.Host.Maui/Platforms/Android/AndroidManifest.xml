@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No permissions: the host writes its report to its own app-specific external storage
+     (Android/data/<package>/files), which needs none and which adb can read (EmulatorLauncher). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+	<application android:allowBackup="false" android:label="LockFob MAUI host"></application>
+</manifest>

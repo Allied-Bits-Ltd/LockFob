@@ -8,7 +8,7 @@ namespace LockFob.Host.Maui;
 
 /// <summary>
 /// Process-wide harness state of the MAUI host: the platform entry points (WinUI application, Mac Catalyst and
-/// iOS app delegates) and the page share one <see cref="UiHost"/>.
+/// iOS app delegates, Android application) and the page share one <see cref="UiHost"/>.
 /// </summary>
 internal static class MauiHost
 {
@@ -30,6 +30,18 @@ internal static class MauiHost
 
     /// <summary>The UIKit main thread's context (installed by the .NET for iOS runtime).</summary>
     public const string ExpectedContextType = "UIKit.UIKitSynchronizationContext";
+#elif ANDROID
+    /// <summary>The variant is the platform this build targets.</summary>
+    public const string Variant = "android";
+
+    /// <summary>The Android main looper's context (installed by the .NET for Android runtime).</summary>
+    public const string ExpectedContextType = "Android.App.SyncContext";
+
+    /// <summary>
+    /// The report's file name in the app-specific external storage (Android/data/&lt;package&gt;/files), where
+    /// EmulatorLauncher reads it with adb.
+    /// </summary>
+    public const string AndroidReportFileName = "lockfob-host-report.json";
 #endif
 
     private static UiHost? s_host;
@@ -42,7 +54,15 @@ internal static class MauiHost
     /// </summary>
     public static void Initialize()
     {
+#if ANDROID
+        // An Android app gets no environment from its launcher: the report always goes to a fixed file in the app's
+        // own external storage, which EmulatorLauncher clears (by reinstalling) before and reads after the run.
+        string filesDir = Android.App.Application.Context.GetExternalFilesDir(null)?.AbsolutePath
+            ?? throw new InvalidOperationException("No app-specific external storage.");
+        var settings = new HostSettings { ResultsPath = Path.Combine(filesDir, AndroidReportFileName), Variant = Variant };
+#else
         HostSettings settings = HostSettings.FromEnvironment();
+#endif
         if (settings.ResultsPath is null)
         {
             Console.Error.WriteLine(UiHost.Usage("Maui", Variant));

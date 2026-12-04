@@ -108,6 +108,7 @@ that machine for the reason given; it is not a library failure.
 | Maui/windows | pass (17) | n/a | n/a | n/a |
 | Maui/maccatalyst | n/a | n/a | n/a | pass (17) ¹ |
 | Maui/iossimulator | n/a | n/a | n/a | pass (17) ² |
+| Maui/android | n/a | n/a | n/a | pass (17) ³ |
 | Orchestrator total (`LockFob.Tests.Hosts`) | 303: 285 passed, 18 skipped, 0 failed | 303: 177 passed, 126 skipped, 0 failed | 303: 177 passed, 126 skipped, 0 failed | 304: 196 passed, 108 skipped, 0 failed ¹ |
 
 "n/a": the variant is not expected on that OS, so its rows are skipped ("runs only on Windows/macOS"). The totals
@@ -130,6 +131,13 @@ four machines.
    Windows rerun at the same commit passed as well, 322: 286 passed, 36 skipped (the two macOS-only variants), 0
    failed, with the ClassicAspNet site built fully signed with a throwaway key (classic ASP.NET rejects public-signed
    assemblies: "Strong name signature could not be verified").
+3. Added on 2026-12-04 (branch `android-host`), with the `maui-android` workload, the Android SDK (emulator 37.3) and
+   an Android 16 (API 36) Google APIs arm64 system image installed on the macOS host: the MAUI host built as an
+   `android-arm64` `.apk` ran on a headless emulator, reported `Android.App.SyncContext` and passed all 17 scenarios;
+   the emulator was shut down afterwards. Two launcher fixes came from the first runs: the default data partition
+   needed 7.4 GB of free disk space, more than the host had (now 2 GB), and `monkey` aborts on emulators without
+   hardware keys (the app is now started with `am start`). With the catalog's 18 new rows the macOS total was 340:
+   232 passed, 108 skipped, 0 failed.
 
 SDKs: Windows and both Linux hosts 10.0.115, macOS 10.0.404. Runtimes: every machine ran .NET 10.0.15. BlazorWasm
 ran the .NET 10.0.15 WebAssembly runtime, single-threaded, on every machine. The `net481` hosts ran .NET Framework
@@ -153,4 +161,6 @@ ILCompiler package flagged by `NU1903` on macOS), and Maui/maccatalyst failed on
 - iOS on a physical device (needs provisioning and signing) and on CI (the hosted runner's Xcode is too old for the
   iOS workload, as for Mac Catalyst). The iOS host has run only in the iOS Simulator on the macOS arm64 host.
 - The iOS Simulator timeout path (`simctl terminate`): the app ran and exited normally.
-- Android: not yet run.
+- Android on a physical device, on other API levels, and on Windows or Linux machines; Android on CI (no emulator on
+  the hosted macOS runners). The Android host has run only on the emulator on the macOS arm64 host.
+- The Android timeout path (`am force-stop`): the app ran and exited normally.

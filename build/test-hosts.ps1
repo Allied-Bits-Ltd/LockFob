@@ -40,7 +40,8 @@ $ErrorActionPreference = 'Stop'
 $portable = @('Console/default', 'Console/servergc', 'Console/restricted-pool', 'Aot/default', 'Worker/default', 'AspNetCore/default',
     'BlazorWasm/default')
 $windowsOnly = @('WinForms/net10', 'WinForms/net481', 'Wpf/net10', 'Wpf/net481', 'ClassicAspNet/net481', 'Maui/windows')
-$macOnly = @('Maui/maccatalyst', 'Maui/iossimulator')
+# Maui/android runs on an Android emulator; for now only the macOS test machine runs it.
+$macOnly = @('Maui/maccatalyst', 'Maui/iossimulator', 'Maui/android')
 $ExpectedHosts = @{
     'local-windows' = $portable + $windowsOnly
     'local-linux'   = $portable
@@ -74,6 +75,10 @@ $AllowedSkips = @{
         'Maui/maccatalyst' = 'Xcode on the hosted runner is older than the Mac Catalyst workload requires'
         # Same evidence for the iOS workload, which requires the same Xcode as the Mac Catalyst one.
         'Maui/iossimulator' = 'Xcode on the hosted runner is older than the iOS workload requires'
+        # The CI job installs no Android workload or SDK: GitHub documents that its arm64 (Apple silicon) macOS runners
+        # do not support nested virtualization, which the Android emulator needs. The skip applies only while the
+        # prerequisite reports something missing.
+        'Maui/android' = 'no Android emulator on the hosted macOS runner (no nested virtualization)'
     }
 }
 
@@ -108,14 +113,30 @@ $HostBuilds = [ordered]@{
                          } }
     # Maui/windows is an unpackaged WinUI exe carrying the Windows App SDK; Maui/maccatalyst is an .app bundle (no .pkg)
     # that MacAppLauncher starts with `open`; Maui/iossimulator is an .app bundle built (not published: no .ipa, no
-    # signing) for the iOS Simulator, which SimulatorLauncher installs and runs with `xcrun simctl`.
+    # signing) for the iOS Simulator, which SimulatorLauncher installs and runs with `xcrun simctl`; Maui/android is an
+    # .apk signed with the SDK's debug key, which EmulatorLauncher installs and runs on an Android emulator with adb.
     'Maui'     = @{ Project = 'tests/hosts/LockFob.Host.Maui/LockFob.Host.Maui.csproj'; Kind = 'publish'; Output = 'LockFob.Host.Maui.exe'
-                    Frameworks = @{ 'windows' = 'net10.0-windows10.0.19041.0'; 'maccatalyst' = 'net10.0-maccatalyst'; 'iossimulator' = 'net10.0-ios' }
-                    Outputs = @{ 'maccatalyst' = 'LockFob.Host.Maui.app'; 'iossimulator' = 'LockFob.Host.Maui.app' }
+                    Frameworks = @{ 'windows' = 'net10.0-windows10.0.19041.0'; 'maccatalyst' = 'net10.0-maccatalyst'; 'iossimulator' = 'net10.0-ios'; 'android' = 'net10.0-android' }
+                    Outputs = @{ 'maccatalyst' = 'LockFob.Host.Maui.app'; 'iossimulator' = 'LockFob.Host.Maui.app'; 'android' = 'com.alliedbits.lockfob.host.maui-Signed.apk' }
                     PublishArgs = @{ 'maccatalyst' = @('-p:CreatePackage=false') }
                     Prerequisite = {
                         param($variant)
                         if ($variant -eq 'windows') { return $null }
+                        if ($variant -eq 'android') {
+                            $workloads = (& dotnet workload list 2>$null) -join "`n"
+                            if ($LASTEXITCODE -ne 0) { throw "dotnet workload list exited with code $LASTEXITCODE" }
+                            if ($workloads -notmatch '(?m)^\s*(maui-android|android|maui)\s') { return 'the Android workload (maui-android) is not installed' }
+                            $sdk = Get-AndroidSdk
+                            if (-not $sdk) { return 'Android SDK not found (ANDROID_HOME, ANDROID_SDK_ROOT or the default location)' }
+                            foreach ($tool in 'platform-tools/adb', 'emulator/emulator') {
+                                if (-not (Test-Path (Join-Path $sdk $tool))) { return "Android SDK at $sdk has no $tool" }
+                            }
+                            $abi = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64-v8a' } else { 'x86_64' }
+                            if (-not (Get-ChildItem -Path (Join-Path $sdk 'system-images') -Directory -Recurse -Depth 2 -Filter $abi -ErrorAction SilentlyContinue)) {
+                                return "no $abi Android system image in $sdk/system-images"
+                            }
+                            return $null
+                        }
                         $platform = if ($variant -eq 'maccatalyst') { 'Mac Catalyst' } else { 'iOS' }
                         $workloads = (& dotnet workload list 2>$null) -join "`n"
                         if ($LASTEXITCODE -ne 0) { throw "dotnet workload list exited with code $LASTEXITCODE" }
@@ -175,6 +196,16 @@ if ($IsMacOS -and -not $env:DEVELOPER_DIR) {
         $env:DEVELOPER_DIR = Join-Path $newestXcode.Path 'Contents/Developer'
         Write-Host "Xcode: $($newestXcode.Version) ($($newestXcode.Path))"
     }
+}
+
+# The Android SDK: ANDROID_HOME, then ANDROID_SDK_ROOT, then the default location of each OS (as EmulatorLauncher).
+function Get-AndroidSdk {
+    $candidates = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT)
+    if ($IsMacOS) { $candidates += Join-Path $HOME 'Library/Android/sdk' }
+    elseif ($IsLinux) { $candidates += Join-Path $HOME 'Android/Sdk' }
+    elseif ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
+    foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { return $c } }
+    return $null
 }
 
 function Get-Rid {
@@ -260,6 +291,16 @@ function Invoke-HostBuild([string]$name, [hashtable]$spec, [string]$outDir, [str
             if ($framework -like '*-maccatalyst') {
                 # One RID for this Mac (a universal build doubles the work), e.g. maccatalyst-arm64.
                 $extraArgs += @('-r', ((Get-Rid) -replace '^osx-', 'maccatalyst-'))
+            }
+            if ($name -eq 'Maui') {
+                # Only this target framework, so the build needs only this platform's workload (see the csproj).
+                $extraArgs += @("-p:LockFobMauiTarget=$framework")
+            }
+            if ($framework -like '*-android') {
+                # An emulator of this machine's architecture: one ABI instead of the four of a default Release build.
+                $extraArgs += @('-r', $(if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'android-arm64' } else { 'android-x64' }))
+                $sdk = Get-AndroidSdk
+                if ($sdk) { $extraArgs += @("-p:AndroidSdkDirectory=$sdk") }
             }
             if ($framework -like '*-ios') {
                 # A simulator build of this Mac's architecture, e.g. iossimulator-arm64. Built, not published: publishing

@@ -34,7 +34,8 @@ First release of `AlliedBits.LockFob`, targeting `net10.0` and `netstandard2.0`.
 - Release scripts: `build/release.ps1` (clean-tree check, signed build, verification, code signing, package checks,
   local release branch and tag) and `build/publish.ps1` (signature check, confirmation, push to nuget.org).
 - Host-application tests: the shared scenarios run inside real console, Native AOT, worker, ASP.NET Core, Blazor
-  WebAssembly, WinForms, WPF, classic ASP.NET and MAUI (Windows, Mac Catalyst and iOS Simulator) applications (`build/test-hosts.ps1`,
+  WebAssembly, WinForms, WPF, classic ASP.NET and MAUI (Windows, Mac Catalyst, iOS Simulator and Android emulator) applications (`build/test-hosts.ps1`,
   `tests/LockFob.Tests.Hosts`), locally, on ssh hosts (`build/test-remote.ps1 -Hosts`) and in CI on Windows,
-  Linux and macOS (Mac Catalyst and iOS are skipped on CI until the hosted runner has a new enough Xcode). Results are in
+  Linux and macOS (Mac Catalyst and iOS are skipped on CI until the hosted runner has a new enough Xcode, and Android because the hosted
+  runner cannot run the emulator). Results are in
   `docs/platform-results.md`.
