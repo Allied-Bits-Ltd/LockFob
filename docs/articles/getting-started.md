@@ -58,7 +58,9 @@ disposed on any thread.
   owner, so the second request waits for the first one and never completes.
 * To stop waiting, pass a timeout or a cancellation token; do not race the returned task against another task and
   walk away from it. See [Cancellation, Timeouts and TimeProvider](cancellation-and-timeouts.md).
-* Await each returned `ValueTask` once.
+* Await each returned `ValueTask` once. On .NET, waiters are reused, so reading a result twice, or through an
+  earlier copy of the `ValueTask`, throws `InvalidOperationException` (see
+  [Semantics: Value tasks and allocation](../semantics.md#value-tasks-and-allocation)).
 
 The complete list of patterns that can never complete is in
 [Semantics: Deadlocks and misuse](../semantics.md#deadlocks-and-misuse).

@@ -6,12 +6,20 @@
 .PARAMETER Artifacts
   Directory containing AlliedBits.LockFob.<version>.nupkg (default: artifacts).
 
+.PARAMETER Version
+  Defaults to the version of src/LockFob/LockFob.csproj.
+
 .PARAMETER ExpectedPublicKeyToken
   Defaults to the token of the committed public key, build/LockFob.public.snk.
 #>
 [CmdletBinding()]
-param([string]$Artifacts = 'artifacts', [string]$Version = '1.0.0', [string]$ExpectedPublicKeyToken)
+param([string]$Artifacts = 'artifacts', [string]$Version, [string]$ExpectedPublicKeyToken)
 $ErrorActionPreference = 'Stop'
+if (-not $Version) {
+    # The version the project builds (src/LockFob/LockFob.csproj).
+    $Version = (& dotnet msbuild (Join-Path $PSScriptRoot '../src/LockFob/LockFob.csproj') -getProperty:Version -p:TargetFramework=net10.0).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $Version) { throw 'Could not read the version from src/LockFob/LockFob.csproj.' }
+}
 if (-not $ExpectedPublicKeyToken) {
     . (Join-Path $PSScriptRoot 'StrongName.ps1')
     $ExpectedPublicKeyToken = Get-PublicKeyToken ([System.IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'LockFob.public.snk')))

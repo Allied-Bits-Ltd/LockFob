@@ -29,6 +29,23 @@ family under its own names.
 All asynchronous methods return `ValueTask<T>`; await each result once. A call that can be granted immediately
 completes synchronously.
 
+### Value tasks and allocation
+
+On .NET (the `net10.0` build), a request that has to wait is backed by a reusable waiter, not a `Task`: each lock
+keeps up to 16 idle waiters per waiter type and reuses them, so contended waits allocate nothing in steady state.
+(The `netstandard2.0` build completes a `TaskCompletionSource` per wait, as before.) A waiter is reused only after the
+awaiting code has read its result and the lock has finished with it. A wait with a timeout allocates its timer and
+its waiter is never reused, nor is one whose cancellation callback was still running, or one waited on by blocking.
+For callers this means:
+
+* Await each returned `ValueTask` once. Reading the result through an earlier copy of it, or a second time, throws
+  `InvalidOperationException`; it never returns another acquisition's handle.
+* `.Result` or `GetAwaiter().GetResult()` on a pending request still blocks until it completes (not recommended).
+* `IsCompleted` and the other status properties of the `ValueTask` change at the moment of the grant, cancellation or
+  timeout. A `Task` made from a pending request with `AsTask()` completes shortly after that, one thread-pool hop
+  later, because the waiter never runs continuations inline on the releasing thread.
+* Cancellation still faults the wait with `TaskCanceledException` carrying the token.
+
 ### Timeout values
 
 `timeout` is `Timeout.InfiniteTimeSpan` (wait forever), `TimeSpan.Zero` (try once, never queue), or any positive value
