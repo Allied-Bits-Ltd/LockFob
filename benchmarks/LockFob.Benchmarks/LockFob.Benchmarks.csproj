@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Benchmark suite. Third-party lock libraries are referenced HERE ONLY, as baselines.
+       Not packable; not referenced by the library or by tests. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>LockFob.Benchmarks</RootNamespace>
+    <!-- CA5394: System.Random only varies schedules. CA2007/CA1707 etc: benchmark code, not library code. -->
+    <NoWarn>$(NoWarn);CA5394;CA1515;CA1822;CA2007;CA1707;CA1812;CA1031;CA1852;CA2000;CA1001;CA1068</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\LockFob\LockFob.csproj" />
+    <PackageReference Include="BenchmarkDotNet" />
+    <PackageReference Include="Nito.AsyncEx.Coordination" />
+    <PackageReference Include="DotNext.Threading" />
+    <PackageReference Include="AsyncKeyedLock" />
+    <PackageReference Include="NeoSmart.AsyncLock" />
+  </ItemGroup>
+</Project>

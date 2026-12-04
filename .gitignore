@@ -1,0 +1,14 @@
+research/
+docs/superpowers/
+.superpowers/
+bin/
+obj/
+*.user
+.vs/
+BenchmarkDotNet.Artifacts/
+TestResults/
+artifacts/
+build/*.snk
+build/LockFob.publickey.props
+/docs/_site/
+/docs/api/

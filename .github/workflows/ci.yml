@@ -1,0 +1,290 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only token; no secrets are referenced anywhere in this workflow.
+permissions:
+  contents: read
+
+# A newer pull-request run for the same ref supersedes an older one; runs on main are never cancelled.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  # The Coyote CLI (run by the tests/LockFob.Coyote build) reads this.
+  COYOTE_CLI_TELEMETRY_OPTOUT: "1"
+  CI: "true"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # SDK from global.json (10.0.x). The .NET 8 install provides the runtime the Coyote CLI tool needs.
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 8.0.x
+
+      # Strong naming needs a key that is not in the repository. CI uses a throwaway key: fine for test builds,
+      # never for release (release packages are signed by the owner, outside CI).
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      - name: Build
+        run: dotnet build LockFob.slnx -c Release
+
+      # On Windows LockFob.Tests runs net10.0 and net481; elsewhere net10.0 only.
+      - name: Test - LockFob.Tests
+        run: >
+          dotnet test --project tests/LockFob.Tests -c Release --no-build
+          --results-directory "$RUNNER_TEMP/test-results/tests" --diagnostic
+          --diagnostic-output-directory "$RUNNER_TEMP/test-results/tests"
+
+      - name: Test - LockFob.Tests.Hooks
+        run: >
+          dotnet test --project tests/LockFob.Tests.Hooks -c Release --no-build
+          --results-directory "$RUNNER_TEMP/test-results/hooks" --diagnostic
+          --diagnostic-output-directory "$RUNNER_TEMP/test-results/hooks"
+
+      - name: Test - LockFob.Coyote
+        run: >
+          dotnet test --project tests/LockFob.Coyote -c Release --no-build
+          --results-directory "$RUNNER_TEMP/test-results/coyote" --diagnostic
+          --diagnostic-output-directory "$RUNNER_TEMP/test-results/coyote"
+
+      # Exit codes: 0 clean, 1 oracle violation, 2 confirmed grantable-but-ungranted waiter, 3 hung drain.
+      - name: Stress (60 s)
+        run: |
+          mkdir -p "$RUNNER_TEMP/test-results"
+          dotnet run -c Release --no-build --project tests/LockFob.Stress -- --scenario all --seconds 60 \
+            2>&1 | tee "$RUNNER_TEMP/test-results/stress.log"
+
+      - name: Upload test results and logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.os }}
+          path: ${{ runner.temp }}/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Native AOT smoke test on one platform only: it needs a native toolchain (clang and zlib headers), which
+  # ubuntu-latest normally provides; the job installs it and fails (does not skip) if it is still missing.
+  aot-smoke:
+    name: Native AOT smoke (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install and check native toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          if ! command -v clang >/dev/null 2>&1 || [ ! -e /usr/include/zlib.h ]; then
+            echo "::error::Native AOT prerequisites (clang, zlib headers) are missing after installation."
+            exit 1
+          fi
+
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      # Must produce no trim or AOT warnings (warnings are errors in this repository).
+      - name: Publish and run
+        run: |
+          dotnet publish tests/LockFob.AotSmoke -c Release -r linux-x64 -o "$RUNNER_TEMP/aot"
+          "$RUNNER_TEMP/aot/LockFob.AotSmoke"
+
+  # Packs an UNSIGNED, throwaway-keyed package to check the packaging pipeline. NOT FOR RELEASE: the assemblies are
+  # strong-named with a key generated in this job and nothing is Authenticode- or NuGet-signed. CI never publishes.
+  pack:
+    name: Pack check (windows-latest, not for release)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      - name: Pack
+        run: dotnet pack src/LockFob -c Release -o artifacts
+
+      # No -ExpectedPublicKeyToken: the key is generated per run.
+      - name: Verify package
+        run: pwsh build/verify-package.ps1 -Artifacts artifacts
+
+      - name: Upload package (unsigned, not for release)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UNSIGNED-NOT-FOR-RELEASE-nupkg
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Host-application tests: real applications (console, Native AOT, worker, ASP.NET Core, Blazor WebAssembly and, per
+  # platform, WinForms, WPF, classic ASP.NET, MAUI) run the shared scenarios. build/test-hosts.ps1 builds the hosts the
+  # environment expects, writes artifacts/hosts/manifest.json and runs the tests/LockFob.Tests.Hosts orchestrator.
+  # Blazor WebAssembly publishes without the wasm-tools workload (no AOT or relinking), so it is not installed.
+  hosts-windows:
+    name: Host apps (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install MAUI workload
+        run: dotnet workload install maui-windows
+
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      # ClassicAspNet is skipped (allow-listed in test-hosts.ps1) only when the runner has no IIS Express.
+      - name: Host application tests
+        run: pwsh build/test-hosts.ps1 -Environment ci-windows
+
+      - name: Upload host reports and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-results-windows
+          path: |
+            artifacts/hosts/manifest.json
+            artifacts/hosts-results/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  hosts-linux:
+    name: Host apps (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # Native AOT needs a native toolchain (see aot-smoke); BlazorWasm uses the runner's Chrome.
+      - name: Install and check native toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          if ! command -v clang >/dev/null 2>&1 || [ ! -e /usr/include/zlib.h ]; then
+            echo "::error::Native AOT prerequisites (clang, zlib headers) are missing after installation."
+            exit 1
+          fi
+
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      - name: Host application tests
+        run: pwsh build/test-hosts.ps1 -Environment ci-linux
+
+      - name: Upload host reports and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-results-linux
+          path: |
+            artifacts/hosts/manifest.json
+            artifacts/hosts-results/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  hosts-macos:
+    name: Host apps (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # The runner's default Xcode can be older than the MAUI Mac Catalyst workload requires
+      # ("requires Xcode 27.2"); select the newest Xcode installed on the image.
+      - name: Select newest Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest/Contents/Developer"; fi
+          xcodebuild -version
+
+      - name: Install MAUI workload
+        run: dotnet workload install maui-maccatalyst
+
+      - name: Create throwaway strong-name key
+        run: pwsh build/new-key.ps1
+
+      # Maui/maccatalyst needs a GUI session for `open`; unverified on hosted runners (see test-hosts.ps1, ci-macos).
+      - name: Host application tests
+        run: pwsh build/test-hosts.ps1 -Environment ci-macos
+
+      - name: Upload host reports and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-results-macos
+          path: |
+            artifacts/hosts/manifest.json
+            artifacts/hosts-results/**
+          if-no-files-found: warn
+          retention-days: 14

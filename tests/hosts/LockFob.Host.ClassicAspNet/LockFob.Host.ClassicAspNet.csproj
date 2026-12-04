@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Classic ASP.NET (System.Web) site served by IIS Express. The project directory is the site: Web.config and
+       Global.asax here, assemblies in bin\. build/test-hosts.ps1 copies the site to artifacts/hosts/ClassicAspNet/net481/. -->
+  <PropertyGroup>
+    <TargetFramework>net481</TargetFramework>
+    <OutputPath>bin\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <RootNamespace>LockFob.Host.ClassicAspNet</RootNamespace>
+    <!-- ASP.NET loads every assembly of bin\, so the dependencies are copied there. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- The dependencies of the netstandard2.0 LockFob need binding redirects. They are generated into
+         bin\LockFob.Host.ClassicAspNet.dll.config (Web.config plus the redirects), which build/test-hosts.ps1
+         installs as the site's Web.config. -->
+    <AppConfig>Web.config</AppConfig>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
+    <Reference Include="System.Web" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+</Project>

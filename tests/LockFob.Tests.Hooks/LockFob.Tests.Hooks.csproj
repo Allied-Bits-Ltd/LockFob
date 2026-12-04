@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>LockFob.Tests.Hooks</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The hooked build (same sources, LOCKFOB_TEST_HOOKS defined) is what the tests exercise. -->
+    <ProjectReference Include="..\..\src\LockFob.Hooked\LockFob.Hooked.csproj" />
+    <!-- The shipped build, under an extern alias so its types (same names) never clash with the hooked
+         ones; used only to check that the hooks were compiled out of it. -->
+    <ProjectReference Include="..\..\src\LockFob\LockFob.csproj" Aliases="shipped" />
+    <Using Include="Xunit" />
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

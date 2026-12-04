@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>LockFob.Coyote</RootNamespace>
+    <!-- Spike project: Coyote's rewritten assemblies and analyzers are tuned only here. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Microsoft.Coyote" />
+    <PackageReference Include="Microsoft.Coyote.Test" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\LockFob\LockFob.csproj" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <!-- Coyote binary rewriting. Always starts from fresh copies (never double-rewrites) and only touches the
+       copies of LockFob.dll / LockFob.Coyote.dll in THIS project's output directory, never the shipped build output. -->
+  <Target Name="CoyoteRewrite" AfterTargets="CopyFilesToOutputDirectory">
+    <ItemGroup>
+      <_LockFobRef Include="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)%(Extension)' == 'LockFob.dll'" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_LockFobRef)" DestinationFolder="$(OutDir)" />
+    <Copy SourceFiles="@(IntermediateAssembly->'%(FullPath)')" DestinationFolder="$(OutDir)" />
+    <Exec Command="dotnet tool restore" WorkingDirectory="$(MSBuildThisFileDirectory)..\.." />
+    <Exec Command="dotnet coyote rewrite &quot;$(TargetDir)LockFob.dll&quot;" WorkingDirectory="$(MSBuildThisFileDirectory)..\.." EnvironmentVariables="COYOTE_CLI_TELEMETRY_OPTOUT=1" />
+    <Exec Command="dotnet coyote rewrite &quot;$(TargetDir)$(TargetFileName)&quot;" WorkingDirectory="$(MSBuildThisFileDirectory)..\.." EnvironmentVariables="COYOTE_CLI_TELEMETRY_OPTOUT=1" />
+  </Target>
+</Project>

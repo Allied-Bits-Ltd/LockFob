@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Native AOT smoke app: exercises every LockFob primitive. Publish with
+       dotnet publish tests/LockFob.AotSmoke -c Release -r win-x64 (any RID); must produce no trim/AOT warnings. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>LockFob.AotSmoke</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\LockFob\LockFob.csproj" />
+    <ProjectReference Include="..\LockFob.HostScenarios\LockFob.HostScenarios.csproj" />
+  </ItemGroup>
+</Project>
