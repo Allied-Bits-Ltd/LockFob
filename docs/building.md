@@ -104,3 +104,11 @@ pwsh docs/build.ps1 -Serve   # the same, then serve the site at http://localhost
 The script treats docfx warnings as errors, so an unresolved cross-reference or a broken link fails it. Generating the
 metadata compiles `src/LockFob` (public-signed, see above). `docs/_site` and `docs/api` are
 generated and git-ignored. The site is not published by CI.
+
+For the web site, `build/build-site.ps1` makes the upload package: it deletes `docs/_site` and `docs/api` (so no page
+of an earlier build remains), runs `docs/build.ps1`, and packs the contents of `docs/_site`, with `index.html` at the
+root, into `artifacts/site/lockfob_site.zip` (`-Output` to choose another file). It uploads nothing.
+
+```
+pwsh build/build-site.ps1
+```
