@@ -14,6 +14,9 @@ All notable changes to this project are documented in this file. The format is b
   `TaskCompletionSource` and its `Task` each time: a contended acquisition allocated about 168 bytes, now none in
   steady state. Each lock keeps up to 16 idle waiters per waiter type. Waits with a timeout (their timer), blocking
   waits, and waits whose cancellation callback was still running are never reused. `netstandard2.0` is unchanged.
+- `AsyncReaderWriterLock` reuses the list that carries a release's grants out of its lock instead of allocating one
+  per release (all target frameworks). With pooled waiters, contended reader/writer acquisitions now allocate about
+  0.5 bytes instead of about 150.
 - Observable differences on .NET, all for patterns outside the `ValueTask` rules or relying on timing: reading a
   result twice, or through an earlier copy of the `ValueTask`, now throws `InvalidOperationException` (it used to
   return the same handle again); a `Task` made with `AsTask()` from a pending request completes one thread-pool hop
