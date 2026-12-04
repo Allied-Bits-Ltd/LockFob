@@ -227,8 +227,8 @@ Three host-application jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`) run 
 (the hosted runner's Edge sandbox helper is not set up); the macOS job selects the newest Xcode on the image. Results
 of the first runs are in [platform-results.md](platform-results.md#host-application-tests).
 
-CI has no access to the strong-name key or to any code-signing certificate and references no secrets: each job
-creates a throwaway key with `build/new-key.ps1`. Packages from CI are for checking the packaging pipeline only;
+CI has no access to the private strong-name key or to any code-signing certificate and references no secrets: its
+builds public-sign with the committed public key (see [building.md](building.md#strong-naming)). Packages from CI are for checking the packaging pipeline only;
 release packages are built and signed by the owner (see [building.md](building.md)). CI never publishes.
 
 ## What the layers do not establish

@@ -12,10 +12,8 @@
   /usr/local/bin/pwsh, /opt/homebrew/bin/pwsh, /opt/microsoft/powershell/7/pwsh, /usr/local/microsoft/powershell/7/pwsh,
   then the preview builds (`pwsh-preview` on PATH, /usr/local/bin/pwsh-preview, /usr/local/microsoft/powershell/7-preview/pwsh) that reports
   major version 7 or later is used, and logged.
-  Strong-name key: the local development key (build/LockFob.snk) is NOT copied to the host. If PowerShell is found on
-  the host, `pwsh build/new-key.ps1` generates a key there. Otherwise a throwaway key is generated locally by
-  build/new-key.ps1 into a temporary directory and shipped (it is deleted locally and remotely at the end; it is
-  not the local development key). -CopyLocalKey explicitly opts in to shipping the local development key instead.
+  Strong-name key: none is shipped. Builds public-sign with the committed public half of the release key
+  (build/LockFob.public.snk); the private key never leaves the release machine.
   Exits 1 if any step fails or reports no result, or if the remote cleanup fails; otherwise 0.
   -Target local runs the same steps on this machine, in place (working tree, not git archive).
   -SelfTest runs a passing and a deliberately failing step locally; it must exit 1.
@@ -33,7 +31,6 @@
 param(
     [Alias('Host')][ValidatePattern('^[A-Za-z0-9_.@:\[\]][A-Za-z0-9_.@:\[\]-]*$')][string]$Target,
     [int]$StressSeconds = 300,
-    [switch]$CopyLocalKey,
     [switch]$Hosts,
     [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Label,
     [switch]$SelfTest
@@ -99,18 +96,12 @@ if ($Target -eq 'local') {
     exit ([int]$failed)
 }
 
-$keys = @('build/LockFob.snk', 'build/LockFob.publickey.props')
-if ($CopyLocalKey) {
-    foreach ($k in $keys) { if (-not (Test-Path (Join-Path $root $k))) { throw "Missing $k - run build/new-key.ps1 first." } }
-}
-
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "lockfob-$stamp-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
 New-Item -ItemType Directory $tmp | Out-Null
 $rdir = $null
 try {
     git -C $root archive --format=tar -o (Join-Path $tmp 'src.tar') HEAD
     if ($LASTEXITCODE) { throw 'git archive failed' }
-    # Strong-name key source: remote pwsh (nothing shipped) > throwaway key generated locally > -CopyLocalKey.
     # Probe for PowerShell 7+: the non-interactive ssh PATH often lacks /usr/local/bin and similar directories.
     $probe = @'
 for c in pwsh "$HOME/.dotnet/tools/pwsh" /usr/local/bin/pwsh /opt/homebrew/bin/pwsh /opt/microsoft/powershell/7/pwsh \
@@ -134,26 +125,12 @@ exit 1
         if ($pwshLine -and $pwshLine -match '^PWSH=(.+)$') { $remotePwsh = $Matches[1].TrimEnd("`r") }
     }
     Write-Host "== remote PowerShell: $(if ($remotePwsh) { $remotePwsh } else { 'not found' })"
-    $keyMode = 'remote'
-    if ($CopyLocalKey) { $keyMode = 'copy-local' }
-    elseif (-not $remotePwsh) { $keyMode = 'throwaway' }
     if ($Hosts -and -not $remotePwsh) {
         throw "pwsh (PowerShell 7) not found on $Target; -Hosts runs build/test-hosts.ps1 there."
     }
-    Write-Host "== strong-name key mode: $keyMode"
     # Relative names below: GNU tar and scp read "D:\..." as host:path.
     Push-Location $tmp
     $uploads = @('src.tar')
-    if ($keyMode -eq 'copy-local') {
-        tar -C $root -cf keys.tar @keys
-        if ($LASTEXITCODE) { throw 'tar of key files failed' }
-        $uploads += 'keys.tar'
-    } elseif ($keyMode -eq 'throwaway') {
-        & (Join-Path $PSScriptRoot 'new-key.ps1') -OutDir (Join-Path $tmp 'keystage/build') | Out-Null
-        tar -C keystage -cf keys.tar @keys
-        if ($LASTEXITCODE) { throw 'tar of throwaway key files failed' }
-        $uploads += 'keys.tar'
-    }
     $newRdir = "lockfob-ci/$stamp-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
     ssh @sshOpts $Target "umask 077; mkdir -p ~/$newRdir"
     if ($LASTEXITCODE) { throw "ssh to $Target failed" }
@@ -169,8 +146,6 @@ cd "$HOME/__RDIR__"
 chmod 700 .
 PWSH='__PWSH__'
 tar -xf src.tar && rm -f src.tar
-if [ -f keys.tar ]; then tar -xf keys.tar && rm -f keys.tar; else "$PWSH" -NoProfile -File build/new-key.ps1 </dev/null || exit 1; fi
-chmod 600 build/LockFob.snk
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 COYOTE_CLI_TELEMETRY_OPTOUT=1
 echo "== env: $(uname -srm)"; (grep PRETTY_NAME /etc/os-release 2>/dev/null || sw_vers 2>/dev/null) || true
 dotnet --info > dotnet-info.txt 2>&1 </dev/null
@@ -248,13 +223,13 @@ tar -cf hosts-results.tar artifacts/hosts/manifest.json artifacts/hosts-results 
 } finally {
     Set-Location $root
     if ($rdir) {
-        # Always remove the remote work directory, key file included; one retry.
+        # Always remove the remote work directory; one retry.
         for ($i = 0; $i -lt 2; $i++) {
             ssh @sshOpts $Target "rm -rf ~/$rdir"
             if ($LASTEXITCODE -eq 0) { $cleanupFailed = $false; break }
             $cleanupFailed = $true
         }
-        if ($cleanupFailed) { Write-Warning "Remote cleanup failed: ${Target}:~/$rdir still exists and contains a strong-name key file; delete it manually." }
+        if ($cleanupFailed) { Write-Warning "Remote cleanup failed: ${Target}:~/$rdir still exists; delete it manually." }
     }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

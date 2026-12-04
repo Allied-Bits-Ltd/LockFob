@@ -50,11 +50,6 @@ jobs:
           global-json-file: global.json
           dotnet-version: 8.0.x
 
-      # Strong naming needs a key that is not in the repository. CI uses a throwaway key: fine for test builds,
-      # never for release (release packages are signed by the owner, outside CI).
-      - name: Create throwaway strong-name key
-        run: pwsh build/new-key.ps1
-
       - name: Build
         run: dotnet build LockFob.slnx -c Release
 
@@ -119,17 +114,14 @@ jobs:
             exit 1
           fi
 
-      - name: Create throwaway strong-name key
-        run: pwsh build/new-key.ps1
-
       # Must produce no trim or AOT warnings (warnings are errors in this repository).
       - name: Publish and run
         run: |
           dotnet publish tests/LockFob.AotSmoke -c Release -r linux-x64 -o "$RUNNER_TEMP/aot"
           "$RUNNER_TEMP/aot/LockFob.AotSmoke"
 
-  # Packs an UNSIGNED, throwaway-keyed package to check the packaging pipeline. NOT FOR RELEASE: the assemblies are
-  # strong-named with a key generated in this job and nothing is Authenticode- or NuGet-signed. CI never publishes.
+  # Packs an UNSIGNED package to check the packaging pipeline. NOT FOR RELEASE: the assemblies are only public-signed
+  # (the private strong-name key never reaches CI) and nothing is Authenticode- or NuGet-signed. CI never publishes.
   pack:
     name: Pack check (windows-latest, not for release)
     runs-on: windows-latest
@@ -145,13 +137,10 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Create throwaway strong-name key
-        run: pwsh build/new-key.ps1
-
       - name: Pack
         run: dotnet pack src/LockFob -c Release -o artifacts
 
-      # No -ExpectedPublicKeyToken: the key is generated per run.
+      # Checks the public key token against the committed public key (build/LockFob.public.snk).
       - name: Verify package
         run: pwsh build/verify-package.ps1 -Artifacts artifacts
 
@@ -184,9 +173,6 @@ jobs:
 
       - name: Install MAUI workload
         run: dotnet workload install maui-windows
-
-      - name: Create throwaway strong-name key
-        run: pwsh build/new-key.ps1
 
       # ClassicAspNet is skipped (allow-listed in test-hosts.ps1) only when the runner has no IIS Express.
       - name: Host application tests
@@ -228,9 +214,6 @@ jobs:
             exit 1
           fi
 
-      - name: Create throwaway strong-name key
-        run: pwsh build/new-key.ps1
-
       - name: Host application tests
         run: pwsh build/test-hosts.ps1 -Environment ci-linux
 
@@ -270,9 +253,6 @@ jobs:
 
       - name: Install MAUI workload
         run: dotnet workload install maui-maccatalyst
-
-      - name: Create throwaway strong-name key
-        run: pwsh build/new-key.ps1
 
       # Maui/maccatalyst needs a GUI session for `open`; unverified on hosted runners (see test-hosts.ps1, ci-macos).
       - name: Host application tests

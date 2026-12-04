@@ -8,7 +8,8 @@ obj/
 BenchmarkDotNet.Artifacts/
 TestResults/
 artifacts/
+# Private strong-name keys never go in the repository; only the public half of the release key is committed.
 build/*.snk
-build/LockFob.publickey.props
+!build/LockFob.public.snk
 /docs/_site/
 /docs/api/
