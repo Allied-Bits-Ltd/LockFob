@@ -20,7 +20,7 @@ namespace LockFob.Tests.Hosts.Launchers;
 /// <see cref="DataPartitionMegabytes"/> MB data partition, and the launcher
 /// waits until <c>sys.boot_completed</c> is 1;</item>
 /// <item>the app is uninstalled (which clears an old report), installed with <c>adb install</c>, started through its
-/// launcher activity (<c>monkey -c android.intent.category.LAUNCHER 1</c>) and watched with <c>pidof</c> until its
+/// launcher activity (found with <c>cmd package resolve-activity</c>, started with <c>am start -n</c>) and watched with <c>pidof</c> until its
 /// process is gone. The app cannot be given an environment, so it writes its report to a fixed file in its own
 /// external storage, <c>Android/data/&lt;package&gt;/files/lockfob-host-report.json</c>, read here with
 /// <c>adb exec-out cat</c>;</item>
@@ -123,10 +123,18 @@ internal sealed class EmulatorLauncher : IHostLauncher
             if (installCode != 0)
                 return new HostRun(null, -1, installOut, $"{id}: adb install failed (exit code {installCode}): {installOut}");
             await RunToolAsync(adb, ["-s", serial, "logcat", "-c"], ct).ConfigureAwait(false);
-            (int startCode, string startOut) = await RunToolAsync(adb,
-                ["-s", serial, "shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"], ct).ConfigureAwait(false);
-            if (startCode != 0)
-                return new HostRun(null, -1, startOut, $"{id}: starting the app failed (exit code {startCode}): {startOut}");
+            // The launcher activity's component name ("<package>/<activity>"), the last line of resolve-activity --brief.
+            // (monkey -c LAUNCHER would need no lookup, but aborts on emulators without hardware keys.)
+            (int resolveCode, string resolved) = await RunToolAsync(adb,
+                ["-s", serial, "shell", "cmd", "package", "resolve-activity", "--brief", "-c", "android.intent.category.LAUNCHER", package], ct)
+                .ConfigureAwait(false);
+            string component = resolved.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+            if (resolveCode != 0 || !component.StartsWith(package + "/", StringComparison.Ordinal))
+                return new HostRun(null, -1, resolved, $"{id}: no launcher activity found for {package} (exit code {resolveCode}): {resolved}");
+            (int startCode, string startOut) = await RunToolAsync(adb, ["-s", serial, "shell", "am", "start", "-n", component], ct)
+                .ConfigureAwait(false);
+            if (startCode != 0 || startOut.Contains("Error", StringComparison.Ordinal))
+                return new HostRun(null, -1, startOut, $"{id}: am start -n {component} failed (exit code {startCode}): {startOut}");
 
             string? runProblem = await WaitForAppExitAsync(adb, serial, package, ct).ConfigureAwait(false);
             string output = await LogcatAsync(adb, serial, ct).ConfigureAwait(false);
