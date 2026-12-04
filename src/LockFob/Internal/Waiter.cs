@@ -145,6 +145,14 @@ internal abstract class Waiter<T> : IWaiterNode
     /// </param>
     internal abstract void Abort(AbortReason reason, bool fromCancellationCallback);
 
+    /// <summary>
+    /// Clears what a derived waiter keeps per use (a key entry, a parent scope) before the waiter goes back to its
+    /// pool, so an idle waiter keeps nothing of an earlier acquisition reachable.
+    /// </summary>
+    protected virtual void ResetForReuse()
+    {
+    }
+
 #if NET
     internal bool TrySetResult(T result)
     {
@@ -248,6 +256,7 @@ internal abstract class Waiter<T> : IWaiterNode
         _core.Reset();
         _completed = 0;
         _consumed = 0;
+        ResetForReuse();
         Volatile.Write(ref _parties, 2);
         pool.Return(this);
     }

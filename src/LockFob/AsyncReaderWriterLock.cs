@@ -568,7 +568,8 @@ public sealed partial class AsyncReaderWriterLock
 
             if (timeout != TimeSpan.Zero)
             {
-                waiter = new ReadWaiter(this) { ThrowOnTimeout = throwOnTimeout };
+                waiter = RentReadWaiter();
+                waiter.ThrowOnTimeout = throwOnTimeout;
                 _queue.Enqueue(waiter);
             }
         }
@@ -596,7 +597,8 @@ public sealed partial class AsyncReaderWriterLock
 
             if (timeout != TimeSpan.Zero)
             {
-                waiter = new WriteWaiter(this) { ThrowOnTimeout = throwOnTimeout };
+                waiter = RentWriteWaiter();
+                waiter.ThrowOnTimeout = throwOnTimeout;
                 _queue.Enqueue(waiter);
             }
         }
@@ -849,6 +851,44 @@ public sealed partial class AsyncReaderWriterLock
         var granted = new List<Grant>();
         GrantLocked(granted);
         return granted;
+    }
+
+#if NET
+    // Idle waiters for reuse, one pool per waiter type; created by the first wait of that type that has to queue.
+    // (Upgrade waiters are not pooled: they live outside the queue and can be abandoned when their U is released.)
+    private WaiterPool<ReadWaiter, ReadReleaser>? _readPool;
+    private WaiterPool<WriteWaiter, WriteReleaser>? _writePool;
+    private WaiterPool<UpgradeableWaiter, UpgradeableReadReleaser>? _upgradeablePool;
+#endif
+
+    private ReadWaiter RentReadWaiter()
+    {
+#if NET
+        var pool = _readPool ??= new WaiterPool<ReadWaiter, ReadReleaser>();
+        return pool.TryRent() ?? new ReadWaiter(this) { Pool = pool };
+#else
+        return new ReadWaiter(this);
+#endif
+    }
+
+    private WriteWaiter RentWriteWaiter()
+    {
+#if NET
+        var pool = _writePool ??= new WaiterPool<WriteWaiter, WriteReleaser>();
+        return pool.TryRent() ?? new WriteWaiter(this) { Pool = pool };
+#else
+        return new WriteWaiter(this);
+#endif
+    }
+
+    private UpgradeableWaiter RentUpgradeableWaiter()
+    {
+#if NET
+        var pool = _upgradeablePool ??= new WaiterPool<UpgradeableWaiter, UpgradeableReadReleaser>();
+        return pool.TryRent() ?? new UpgradeableWaiter(this) { Pool = pool };
+#else
+        return new UpgradeableWaiter(this);
+#endif
     }
 
     /// <summary>A queued request completing with <typeparamref name="THandle"/>.</summary>

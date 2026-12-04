@@ -408,7 +408,8 @@ public sealed partial class ReentrantAsyncLock
 
             if (timeout != TimeSpan.Zero)
             {
-                waiter = new NestedWaiter(this, parent) { ThrowOnTimeout = throwOnTimeout };
+                waiter = RentWaiter(parent);
+                waiter.ThrowOnTimeout = throwOnTimeout;
                 parent.Queue.Enqueue(waiter);
             }
         }
@@ -508,6 +509,29 @@ public sealed partial class ReentrantAsyncLock
         }
     }
 
+#if NET
+    // Idle waiters for reuse, shared by all nodes of this lock; created by the first wait that has to queue.
+    private WaiterPool<NestedWaiter, Scope?>? _pool;
+#endif
+
+    /// <summary>A pooled waiter (.NET) or a new one, for a wait queued on <paramref name="parent"/>.</summary>
+    private NestedWaiter RentWaiter(Scope parent)
+    {
+#if NET
+        var pool = _pool ??= new WaiterPool<NestedWaiter, Scope?>();
+        var waiter = pool.TryRent();
+        if (waiter is not null)
+        {
+            waiter.Parent = parent;
+            return waiter;
+        }
+
+        return new NestedWaiter(this, parent) { Pool = pool };
+#else
+        return new NestedWaiter(this, parent);
+#endif
+    }
+
     /// <summary>A pending acquisition queued on one node (the root or a scope).</summary>
     internal sealed class NestedWaiter : Waiter<Scope?>
     {
@@ -519,8 +543,14 @@ public sealed partial class ReentrantAsyncLock
             Parent = parent;
         }
 
-        /// <summary>The node whose queue holds this waiter and whose child it becomes when granted.</summary>
-        internal Scope Parent { get; }
+        /// <summary>
+        /// The node whose queue holds this waiter and whose child it becomes when granted (per use; cleared when the
+        /// waiter is pooled).
+        /// </summary>
+        internal Scope Parent { get; set; }
+
+        // An idle waiter must not keep the parent scope, and through it the scope tree, reachable.
+        protected override void ResetForReuse() => Parent = null!;
 
         // Keep in sync with AsyncLock.LockWaiter.Abort.
         internal override void Abort(AbortReason reason, bool fromCancellationCallback)

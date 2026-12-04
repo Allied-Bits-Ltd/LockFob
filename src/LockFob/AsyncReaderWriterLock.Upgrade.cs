@@ -210,7 +210,8 @@ public sealed partial class AsyncReaderWriterLock
 
             if (timeout != TimeSpan.Zero)
             {
-                waiter = new UpgradeableWaiter(this) { ThrowOnTimeout = throwOnTimeout };
+                waiter = RentUpgradeableWaiter();
+                waiter.ThrowOnTimeout = throwOnTimeout;
                 _queue.Enqueue(waiter);
             }
         }

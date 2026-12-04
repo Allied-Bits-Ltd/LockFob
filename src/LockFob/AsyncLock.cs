@@ -45,9 +45,8 @@ public sealed class AsyncLock
     private readonly TimeProvider _timeProvider;
 
 #if NET
-    // Idle waiters for reuse (.NET only), created by the first wait that has to queue. Guarded by _state.Sync for
-    // creation; the pool has its own lock for renting and returning.
-    private LockWaiterPool? _pool;
+    // Idle waiters for reuse (.NET only), created by the first wait that has to queue.
+    private WaiterPool<LockWaiter, Releaser>? _pool;
 #endif
 
     /// <summary>Creates a lock that uses <see cref="TimeProvider.System"/> for timeouts.</summary>
@@ -372,54 +371,13 @@ public sealed class AsyncLock
     private LockWaiter RentWaiterLocked()
     {
 #if NET
-        _pool ??= new LockWaiterPool();
-        return _pool.TryRent() ?? new LockWaiter(this) { Pool = _pool };
+        var pool = _pool ??= new WaiterPool<LockWaiter, Releaser>();
+        return pool.TryRent() ?? new LockWaiter(this) { Pool = pool };
 #else
         return new LockWaiter(this);
 #endif
     }
 
-#if NET
-    /// <summary>
-    /// Up to <see cref="Capacity"/> idle waiters of one lock. Waiters come back only when both their consumer and
-    /// their completer are done with them (see <see cref="Waiter{T}"/>); a waiter that is lost (an acquisition that
-    /// is never awaited) is simply collected.
-    /// </summary>
-    private sealed class LockWaiterPool : IWaiterPool<Waiter<Releaser>>
-    {
-        private const int Capacity = 16;
-
-        private readonly SyncLock _sync = new();
-        private readonly LockWaiter?[] _items = new LockWaiter?[Capacity];
-        private int _count;
-
-        public LockWaiter? TryRent()
-        {
-            lock (_sync)
-            {
-                if (_count == 0)
-                {
-                    return null;
-                }
-
-                var waiter = _items[--_count];
-                _items[_count] = null;
-                return waiter;
-            }
-        }
-
-        public void Return(Waiter<Releaser> waiter)
-        {
-            lock (_sync)
-            {
-                if (_count < Capacity)
-                {
-                    _items[_count++] = (LockWaiter)waiter;
-                }
-            }
-        }
-    }
-#endif
 
     private sealed class LockWaiter : Waiter<Releaser>
     {
