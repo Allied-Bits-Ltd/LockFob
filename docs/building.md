@@ -43,14 +43,27 @@ both `LockFob.dll` files are strong-named, and that neither contains `TestHooks.
 
 ## Code signing
 
-`build/sign.ps1` (PowerShell 7 or later, `pwsh`) Authenticode-signs `LockFob.dll` (every TFM) and runs
-`dotnet nuget sign` on the `.nupkg` (symbols packages, `.snupkg`, are left unsigned), then runs `dotnet nuget verify --signatures` and checks that the assemblies inside the `.nupkg` carry a
-valid Authenticode signature. Only a certificate in the Windows certificate store (CurrentUser\My or
-LocalMachine\My) is supported, selected with `LOCKFOB_SIGN_CERT_THUMBPRINT` (SHA-1 or SHA-256; optional
-`LOCKFOB_SIGN_TIMESTAMP_URL`). The script never handles passwords or key material, and nothing is stored in the
-repository. With no thumbprint configured it prints "signing skipped" and exits 0, so unsigned builds still work.
-Other signing setups (PFX, HSM, Azure Trusted Signing / Key Vault) are owner decisions that are still pending, and
-must never pass secrets on command lines.
+The actual signing is private and lives outside this repository. `build/sign.ps1` (PowerShell 7 or later) decides what
+is signed and checks the result, but signs nothing itself: it calls two private commands with one file path each.
+
+| Variable | Default | Signs |
+| --- | --- | --- |
+| `LOCKFOB_SIGN_PE_CMD` | `C:\Tools\sign_pe.cmd` | a PE file (`LockFob.dll`): Authenticode, timestamped |
+| `LOCKFOB_SIGN_NUGET_CMD` | `C:\Tools\sign_nuget.cmd` | a `.nupkg`: NuGet author signature, timestamped |
+
+Those commands hold the signing setup (certificate, hardware-token unlocking, timestamp server) and must exit with 0
+when the file is signed. Nothing about them is stored here, and `sign.ps1` never handles passwords or key material.
+Each file gets up to 5 attempts, because timestamp servers and hardware tokens fail intermittently; after each attempt
+the result is checked:
+
+- `LockFob.dll` (every target framework): `Get-AuthenticodeSignature` reports a valid signature by Allied Bits Ltd.
+  with a timestamp.
+- `.nupkg`: `dotnet nuget verify --signatures` passes, and each `lib/*/LockFob.dll` inside carries such a signature.
+  Symbols packages (`.snupkg`) are not signed.
+
+When the commands are not found, `sign.ps1` prints "signing skipped" and exits 0, so unsigned builds still work;
+`-Require` (used by `build/release.ps1`) makes that an error, and a command configured through a variable that does
+not exist is always an error.
 
 ```
 dotnet build src/LockFob -c Release
@@ -58,9 +71,9 @@ pwsh build/sign.ps1 -Artifacts artifacts          # -Stage All: sign assemblies,
 ```
 
 `-Stage All` first removes any existing `.nupkg`/`.snupkg` files from the artifacts directory so only freshly packed
-packages are signed. `-Stage Assemblies` and `-Stage Packages` run the halves separately; `-SelfTest` checks the composed command lines
-without a certificate. `dotnet pack --no-build` packs the `bin/` copies of `LockFob.dll` (verified), so the signed
-assemblies are what ends up in the package.
+packages are signed. `-Stage Assemblies` and `-Stage Packages` run the halves separately. `dotnet pack --no-build`
+packs the `bin/` copies of `LockFob.dll`, so the signed assemblies are what ends up in the package. `-SelfTest` checks
+the command lookup, the retry loop and the package selection with stand-in commands, without a certificate.
 
 ## Native AOT smoke app
 
