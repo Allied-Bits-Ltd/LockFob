@@ -1,14 +1,21 @@
 <#
 .SYNOPSIS
   Pack-time checks on the built .nupkg: nuspec metadata, dependency groups, no test-hook leftovers in any assembly,
-  strong-name public key present.
+  strong-name public key present and matching the release key.
 
 .PARAMETER Artifacts
   Directory containing AlliedBits.LockFob.<version>.nupkg (default: artifacts).
+
+.PARAMETER ExpectedPublicKeyToken
+  Defaults to the token of the committed public key, build/LockFob.public.snk.
 #>
 [CmdletBinding()]
 param([string]$Artifacts = 'artifacts', [string]$Version = '1.0.0', [string]$ExpectedPublicKeyToken)
 $ErrorActionPreference = 'Stop'
+if (-not $ExpectedPublicKeyToken) {
+    . (Join-Path $PSScriptRoot 'StrongName.ps1')
+    $ExpectedPublicKeyToken = Get-PublicKeyToken ([System.IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'LockFob.public.snk')))
+}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $nupkg = Get-Item -Path (Join-Path $Artifacts "AlliedBits.LockFob.$Version.nupkg") -ErrorAction SilentlyContinue
 if (-not $nupkg) { throw "AlliedBits.LockFob.$Version.nupkg not found in '$Artifacts'." }

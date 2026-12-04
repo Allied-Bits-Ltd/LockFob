@@ -6,7 +6,7 @@ using Foundation;
 
 namespace LockFob.Host.Maui;
 
-/// <summary>Scene delegate named by the UIApplicationSceneManifest in Info.plist (scene lifecycle, Mac Catalyst 27 SDK).</summary>
+/// <summary>Scene delegate named by the UIApplicationSceneManifest in Info.plist (scene lifecycle, iOS and Mac Catalyst 27 SDKs).</summary>
 [Register("SceneDelegate")]
 [SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "UIKit scene delegate; the conventional MAUI name, referenced from Info.plist.")]
 public class SceneDelegate : MauiUISceneDelegate

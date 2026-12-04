@@ -28,9 +28,13 @@ First release of `AlliedBits.LockFob`, targeting `net10.0` and `netstandard2.0`.
 - Documentation site built with docfx (`docs/docfx.json`, `docs/build.ps1`): articles in `docs/articles`, the
   existing documents above, and an API reference generated from the XML documentation, whose examples are compiled
   by `DocExamplesTests`.
-- Strong-named assemblies; Native AOT smoke application with no trim or AOT warnings.
+- Strong-named assemblies (public key token `305c608f6303f46f`); the public half of the key is in the repository and
+  ordinary builds public-sign with it, release builds (`build/release.ps1`) sign with the private key. Native AOT smoke
+  application with no trim or AOT warnings.
+- Release scripts: `build/release.ps1` (clean-tree check, signed build, verification, code signing, package checks,
+  local release branch and tag) and `build/publish.ps1` (signature check, confirmation, push to nuget.org).
 - Host-application tests: the shared scenarios run inside real console, Native AOT, worker, ASP.NET Core, Blazor
-  WebAssembly, WinForms, WPF, classic ASP.NET and MAUI (Windows and Mac Catalyst) applications (`build/test-hosts.ps1`,
+  WebAssembly, WinForms, WPF, classic ASP.NET and MAUI (Windows, Mac Catalyst and iOS Simulator) applications (`build/test-hosts.ps1`,
   `tests/LockFob.Tests.Hosts`), locally, on ssh hosts (`build/test-remote.ps1 -Hosts`) and in CI on Windows,
-  Linux and macOS (Mac Catalyst is skipped on CI until the hosted runner has a new enough Xcode). Results are in
+  Linux and macOS (Mac Catalyst and iOS are skipped on CI until the hosted runner has a new enough Xcode). Results are in
   `docs/platform-results.md`.

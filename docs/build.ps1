@@ -7,8 +7,7 @@
     (docfx metadata), then builds the site into docs/_site (docfx build). Warnings are treated as errors, so a
     missing XML comment target, an unresolved cross-reference or a broken link fails the build.
 
-    docfx metadata compiles src/LockFob, which is strong-named: run build/new-key.ps1 once after cloning
-    (see docs/building.md).
+    docfx metadata compiles src/LockFob, which public-signs with the committed public key (see docs/building.md).
 
 .PARAMETER Serve
     After building, host the site at http://localhost:<Port> until Ctrl+C is pressed.

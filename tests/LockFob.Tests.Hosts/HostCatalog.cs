@@ -14,6 +14,7 @@ internal enum LauncherKind
     IisExpress,
     Browser,
     MacApp,
+    Simulator,
 }
 
 /// <summary>One (host, variant) row of the catalog.</summary>
@@ -64,6 +65,7 @@ internal static class HostCatalog
     private const string WpfContext = "System.Windows.Threading.DispatcherSynchronizationContext";
     private const string MauiWindowsContext = "Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext";
     private const string MauiMacCatalystContext = "UIKit.UIKitSynchronizationContext";
+    private const string MauiIosContext = "UIKit.UIKitSynchronizationContext";
     private const string AspNetContext = "System.Web.AspNetSynchronizationContext";
     private const string NetCoreTarget = ".NETCoreApp,Version=v10.0";
     private const string NetStandardTarget = ".NETStandard,Version=v2.0";
@@ -93,6 +95,7 @@ internal static class HostCatalog
             NetFramework(NetStandardTarget), LauncherKind.IisExpress) { BurstRequests = 100 },
         new("Maui", "windows", Windows, MauiWindowsContext, Ui(), NoExtraCheck, LauncherKind.Process),
         new("Maui", "maccatalyst", MacOS, MauiMacCatalystContext, Ui(), NoExtraCheck, LauncherKind.MacApp),
+        new("Maui", "iossimulator", MacOS, MauiIosContext, Ui(), NoExtraCheck, LauncherKind.Simulator),
         new("BlazorWasm", "default", null, null, Common(), BrowserCheck, LauncherKind.Browser),
     ];
 

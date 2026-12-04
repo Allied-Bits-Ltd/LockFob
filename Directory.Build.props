@@ -14,14 +14,17 @@
     <RepositoryType>git</RepositoryType>
     <PackageProjectUrl>https://github.com/Allied-Bits-Ltd/LockFob</PackageProjectUrl>
   </PropertyGroup>
-  <!-- Strong naming. The key pair is generated locally by build/new-key.ps1 (git-ignored); pass
-       -p:LockFobKeyFile=... and import/define LockFobPublicKey to use a key stored elsewhere. -->
+  <!-- Strong naming. The public half of the release key is committed (build/LockFob.public.snk), and ordinary builds
+       public-sign with it: same identity as the release, no private key needed. Release builds pass the private key pair
+       with -p:LockFobKeyFile=... (build/release.ps1), which signs for real. See docs/building.md. -->
   <PropertyGroup>
-    <LockFobKeyFile Condition="'$(LockFobKeyFile)' == ''">$(MSBuildThisFileDirectory)build/LockFob.snk</LockFobKeyFile>
     <SignAssembly>true</SignAssembly>
-    <AssemblyOriginatorKeyFile>$(LockFobKeyFile)</AssemblyOriginatorKeyFile>
+    <AssemblyOriginatorKeyFile Condition="'$(LockFobKeyFile)' == ''">$(MSBuildThisFileDirectory)build/LockFob.public.snk</AssemblyOriginatorKeyFile>
+    <PublicSign Condition="'$(LockFobKeyFile)' == ''">true</PublicSign>
+    <AssemblyOriginatorKeyFile Condition="'$(LockFobKeyFile)' != ''">$(LockFobKeyFile)</AssemblyOriginatorKeyFile>
+    <PublicSign Condition="'$(LockFobKeyFile)' != ''">false</PublicSign>
   </PropertyGroup>
-  <Import Project="build/LockFob.publickey.props" Condition="'$(LockFobPublicKey)' == '' And Exists('$(MSBuildThisFileDirectory)build/LockFob.publickey.props')" />
+  <Import Project="build/LockFob.publickey.props" />
   <PropertyGroup Condition="'$(CI)' == 'true'">
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>

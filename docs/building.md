@@ -1,30 +1,31 @@
 # Building, signing and packing
 
-## Fresh clone: one-time key setup
+## Strong naming
 
-Assemblies are strong-name signed, and the test/benchmark/stress assemblies receive `InternalsVisibleTo` from the
-signed library, so every project needs the key. The key is not committed (`build/*.snk` and
-`build/LockFob.publickey.props` are git-ignored). After cloning, run once:
+Assemblies are strong-named with the LockFob release key (public key token `305c608f6303f46f`). Only its public half
+is in the repository: `build/LockFob.public.snk` (the public key, `sn -p` format) and `build/LockFob.publickey.props`
+(the same key as the MSBuild property `LockFobPublicKey`, used by every `InternalsVisibleTo`). The private key pair is
+kept by the owner outside the repository and never reaches CI or the test hosts.
 
-```
-pwsh build/new-key.ps1
-```
+Ordinary builds, local, on the ssh test hosts and on CI, **public-sign** (`PublicSign=true`): the assemblies get the
+release identity and public key token without the private key, so nothing needs setting up after cloning. A
+public-signed assembly carries no valid signature. .NET (Core) never checks one, and .NET Framework skips the check
+for full-trust applications (strong-name bypass, the default), which the .NET Framework host tests confirm; such
+builds are for development and testing, not for release.
 
-It writes `build/LockFob.snk` (2048-bit RSA key pair) and `build/LockFob.publickey.props` (the public key as the
-single MSBuild property `LockFobPublicKey`, used by every `InternalsVisibleTo`), and prints the public key token.
-Until it has run, the build fails with a message naming the script. Re-keying: `pwsh build/new-key.ps1 -Force`.
+Release builds sign for real: `build/release.ps1` passes the private key with `-p:LockFobKeyFile=<path>` (MSBuild then
+sets `PublicSign=false`), first checking that the key pair matches the committed public key, and afterwards verifies
+the full signature of every `LockFob.dll` with `sn.exe -vf`. The key is read from `-KeyFile`, else
+`LOCKFOB_RELEASE_KEY`, else `~/.lockfob/LockFob.release.snk`.
 
-A different key can be supplied at build time: pass `-p:LockFobKeyFile=<path>` and define `LockFobPublicKey`
-(hex, strong-name public key format) via a props file or `-p:LockFobPublicKey=...`. Any machine that builds the
-solution (for example the ssh test hosts) needs a key pair; any key works for tests, so run `pwsh build/new-key.ps1`
-there. `build/test-remote.ps1` does this itself (remote `pwsh` if installed, otherwise a throwaway key generated
-locally) and copies your local development key only when given `-CopyLocalKey`.
-Note that assemblies built with different keys are not interchangeable, so the key used for a release must be the
-one the owner designates.
+`build/new-key.ps1 -PrivateKeyPath <path outside the repository>` generated the key pair (the private key to that
+path, the two public files to `build/`). It refuses to replace the committed public key without `-Force`; re-keying
+changes the identity of every later version, so it is not done after the first release. Back the private key up
+offline: losing it means a new identity.
 
 Coyote: `tests/LockFob.Coyote` rewrites a copy of `LockFob.dll`. The rewriter keeps the assembly identity (including
-the public key token) but invalidates the strong-name signature of that copy. .NET (Core) does not verify strong-name
-signatures at load, so the Coyote tests run unaffected; the rewritten copy is never packed.
+the public key token); .NET (Core) does not verify strong-name signatures at load, so the Coyote tests run unaffected;
+the rewritten copy is never packed.
 
 ## Packing
 
@@ -70,7 +71,7 @@ and `vswhere.exe` (in `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer`) m
 ## Continuous integration
 
 The GitHub Actions workflow (`.github/workflows/ci.yml`, described in [testing.md](testing.md#continuous-integration)) generates a
-throwaway strong-name key in every job and never signs or publishes. Its package artifact is unsigned and not for release.
+public-signed build (the private strong-name key never reaches CI) and never signs or publishes. Its package artifact is unsigned and not for release.
 
 ## Documentation site
 
@@ -87,5 +88,5 @@ pwsh docs/build.ps1 -Serve   # the same, then serve the site at http://localhost
 ```
 
 The script treats docfx warnings as errors, so an unresolved cross-reference or a broken link fails it. Generating the
-metadata compiles `src/LockFob`, so the strong-name key must exist (see above). `docs/_site` and `docs/api` are
+metadata compiles `src/LockFob` (public-signed, see above). `docs/_site` and `docs/api` are
 generated and git-ignored. The site is not published by CI.

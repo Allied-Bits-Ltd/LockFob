@@ -124,7 +124,7 @@ not inline on the releaser's thread.
 | BlazorWasm (headless Edge, Chrome or Firefox) | `default` | all | — |
 | WinForms, Wpf | `net10`, `net481` | Windows | UI-context scenarios |
 | ClassicAspNet (IIS Express) | `net481` | Windows | keyed and reader/writer request bursts, aborted requests |
-| Maui | `windows`, `maccatalyst` | Windows, macOS | UI-context scenarios |
+| Maui | `windows`, `maccatalyst`, `iossimulator` | Windows, macOS | UI-context scenarios |
 
 Every host runs the common scenarios of `tests/LockFob.HostScenarios`, which uses only the public API: contention,
 cancellation and timeout, `TryLock` while held, reader/writer upgrade and downgrade, reentrant nesting, and
@@ -178,10 +178,17 @@ script header). PowerShell 7 must be installed on the host. The script looks for
 install locations, preview builds included.
 
 Requirements: the .NET 10 SDK on every machine. Windows also needs the .NET Framework 4.8.1 targeting pack, IIS
-Express for ClassicAspNet, and the MAUI workload with the Windows App SDK. macOS needs the `maui-maccatalyst`
-workload and the Xcode version that workload requires. BlazorWasm needs Edge, Chrome or Firefox; snap-packaged
+Express for ClassicAspNet, and the MAUI workload with the Windows App SDK. macOS needs the `maui-maccatalyst` and
+`maui-ios` workloads, the Xcode version they require, and an iOS Simulator runtime (Xcode > Settings > Components).
+The iOS host runs on a simulator device named "LockFob host (iPhone)", created on first use with the newest iOS
+runtime; the user's own simulators are not touched. BlazorWasm needs Edge, Chrome or Firefox; snap-packaged
 Firefox on Ubuntu is supported. Native AOT needs the platform toolchain: on Linux, clang or gcc and the development
 packages the runtime links against (zlib, OpenSSL and Brotli on Ubuntu's own .NET build).
+
+Strong naming: host builds public-sign like every other build (see [building.md](building.md#strong-naming)), except
+the ClassicAspNet site. Classic ASP.NET verifies strong-name signatures, so it cannot load public-signed assemblies;
+`build/test-hosts.ps1` builds that site fully signed with a throwaway key generated for the build. The .NET Framework
+WinForms and WPF hosts load the public-signed assemblies (strong-name bypass for full-trust applications).
 
 ### Environments and allow-lists
 
@@ -196,6 +203,7 @@ list` exiting non-zero) fails the variant as "failed (probe error)" and is never
 - `ci-macos`: `Maui/maccatalyst`, while the runner's Xcode is older than the Mac Catalyst workload requires (the
   first CI runs found Xcode 26.6 at most on `macos-latest`, the workload needs 27.2). The skip lifts by itself once the
   image has a new enough Xcode.
+- `ci-macos`: `Maui/iossimulator`, for the same reason (the iOS workload requires the same Xcode).
 
 Add an entry only with recorded evidence, in a comment next to it.
 
@@ -227,8 +235,8 @@ Three host-application jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`) run 
 (the hosted runner's Edge sandbox helper is not set up); the macOS job selects the newest Xcode on the image. Results
 of the first runs are in [platform-results.md](platform-results.md#host-application-tests).
 
-CI has no access to the strong-name key or to any code-signing certificate and references no secrets: each job
-creates a throwaway key with `build/new-key.ps1`. Packages from CI are for checking the packaging pipeline only;
+CI has no access to the private strong-name key or to any code-signing certificate and references no secrets: its
+builds public-sign with the committed public key (see [building.md](building.md#strong-naming)). Packages from CI are for checking the packaging pipeline only;
 release packages are built and signed by the owner (see [building.md](building.md)). CI never publishes.
 
 ## What the layers do not establish
