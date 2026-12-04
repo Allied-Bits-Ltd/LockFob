@@ -124,7 +124,7 @@ not inline on the releaser's thread.
 | BlazorWasm (headless Edge, Chrome or Firefox) | `default` | all | — |
 | WinForms, Wpf | `net10`, `net481` | Windows | UI-context scenarios |
 | ClassicAspNet (IIS Express) | `net481` | Windows | keyed and reader/writer request bursts, aborted requests |
-| Maui | `windows`, `maccatalyst`, `iossimulator` | Windows, macOS | UI-context scenarios |
+| Maui | `windows`, `maccatalyst`, `iossimulator`, `android` | Windows, macOS | UI-context scenarios |
 
 Every host runs the common scenarios of `tests/LockFob.HostScenarios`, which uses only the public API: contention,
 cancellation and timeout, `TryLock` while held, reader/writer upgrade and downgrade, reentrant nesting, and
@@ -181,7 +181,12 @@ Requirements: the .NET 10 SDK on every machine. Windows also needs the .NET Fram
 Express for ClassicAspNet, and the MAUI workload with the Windows App SDK. macOS needs the `maui-maccatalyst` and
 `maui-ios` workloads, the Xcode version they require, and an iOS Simulator runtime (Xcode > Settings > Components).
 The iOS host runs on a simulator device named "LockFob host (iPhone)", created on first use with the newest iOS
-runtime; the user's own simulators are not touched. BlazorWasm needs Edge, Chrome or Firefox; snap-packaged
+runtime; the user's own simulators are not touched. The Android host (expected on macOS only, for now) needs the
+`maui-android` workload, a JDK, and the Android SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT` or `~/Library/Android/sdk`)
+with `platform-tools`, `emulator`, `cmdline-tools` and a system image of the machine's ABI. It runs on a headless
+emulator of a virtual device named `LockFob_host`, created on first use from the newest installed system image, with
+a 2 GB data partition; the app cannot be given environment variables, so it writes its report to its own external
+storage, which the launcher reads with `adb`. BlazorWasm needs Edge, Chrome or Firefox; snap-packaged
 Firefox on Ubuntu is supported. Native AOT needs the platform toolchain: on Linux, clang or gcc and the development
 packages the runtime links against (zlib, OpenSSL and Brotli on Ubuntu's own .NET build).
 
@@ -204,6 +209,8 @@ list` exiting non-zero) fails the variant as "failed (probe error)" and is never
   first CI runs found Xcode 26.6 at most on `macos-latest`, the workload needs 27.2). The skip lifts by itself once the
   image has a new enough Xcode.
 - `ci-macos`: `Maui/iossimulator`, for the same reason (the iOS workload requires the same Xcode).
+- `ci-macos`: `Maui/android`, while the Android workload or SDK is missing, which the CI job does not install: GitHub's
+  arm64 macOS runners have no nested virtualization, which the Android emulator needs.
 
 Add an entry only with recorded evidence, in a comment next to it.
 
