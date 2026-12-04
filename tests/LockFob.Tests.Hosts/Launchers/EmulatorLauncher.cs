@@ -16,7 +16,8 @@ namespace LockFob.Tests.Hosts.Launchers;
 /// <list type="number">
 /// <item>the virtual device <see cref="AvdName"/> is used, or created with <c>avdmanager</c> from the newest installed
 /// system image of the machine's ABI (so a run never touches the user's own devices);</item>
-/// <item>the emulator is started headless on console port <see cref="ConsolePort"/> with no snapshot, and the launcher
+/// <item>the emulator is started headless on console port <see cref="ConsolePort"/> with no snapshot and a
+/// <see cref="DataPartitionMegabytes"/> MB data partition, and the launcher
 /// waits until <c>sys.boot_completed</c> is 1;</item>
 /// <item>the app is uninstalled (which clears an old report), installed with <c>adb install</c>, started through its
 /// launcher activity (<c>monkey -c android.intent.category.LAUNCHER 1</c>) and watched with <c>pidof</c> until its
@@ -36,6 +37,12 @@ internal sealed class EmulatorLauncher : IHostLauncher
     public const int ConsolePort = 5584;
 
     public const string ReportFileName = "lockfob-host-report.json";
+
+    /// <summary>
+    /// Size of the emulator's data partition. The system image's default (about 7 GB with the emulator's margin) needs
+    /// that much free disk space; the host app needs a small fraction of 2 GB.
+    /// </summary>
+    public const int DataPartitionMegabytes = 2048;
 
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(5);
 
@@ -83,7 +90,8 @@ internal sealed class EmulatorLauncher : IHostLauncher
         var emulatorOutput = new OutputTail(ProcessLauncher.TailLines);
         var emuPsi = new ProcessStartInfo { FileName = emulatorTool, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (string arg in (string[])["-avd", AvdName, "-port", ConsolePort.ToString(CultureInfo.InvariantCulture),
-            "-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot", "-gpu", "swiftshader_indirect"])
+            "-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot", "-gpu", "swiftshader_indirect",
+            "-partition-size", DataPartitionMegabytes.ToString(CultureInfo.InvariantCulture)])
         {
             emuPsi.ArgumentList.Add(arg);
         }
