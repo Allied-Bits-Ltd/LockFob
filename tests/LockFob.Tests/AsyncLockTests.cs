@@ -76,7 +76,7 @@ public class AsyncLockTests
     {
         var l = new AsyncLock();
         var holder = await l.LockAsync();
-        var waiter = l.LockAsync().AsTask();
+        var waiter = l.LockAsync().Observe();
 
         Assert.False(l.TryLock(out var before));
         Assert.False(before.IsAcquired);
@@ -98,7 +98,7 @@ public class AsyncLockTests
     {
         var l = new AsyncLock();
         var holder = await l.LockAsync();
-        var waiterTask = l.LockAsync().AsTask();
+        var waiterTask = l.LockAsync().Observe();
         Assert.False(waiterTask.IsCompleted);
 
         holder.Dispose();
@@ -167,7 +167,7 @@ public class AsyncLockTests
     {
         var l = new AsyncLock();
         var holder = await l.LockAsync();
-        var waiterTask = l.LockAsync().AsTask();
+        var waiterTask = l.LockAsync().Observe();
 
         Task releaseTask;
         using (ExecutionContext.SuppressFlow())
@@ -237,7 +237,7 @@ public class AsyncLockTests
         var l = new AsyncLock();
         var outer = await l.LockAsync();
 
-        var inner = l.LockAsync().AsTask();
+        var inner = l.LockAsync().Observe();
         Assert.False(await TestUtil.CompletesWithin(inner, TimeSpan.FromMilliseconds(200)));
 
         outer.Dispose();
@@ -259,7 +259,7 @@ public class AsyncLockTests
         var holder = await l.LockAsync();
 
         var first = AcquireAndReleaseInContinuation();
-        var second = l.LockAsync().AsTask();
+        var second = l.LockAsync().Observe();
 
         holder.Dispose();
 

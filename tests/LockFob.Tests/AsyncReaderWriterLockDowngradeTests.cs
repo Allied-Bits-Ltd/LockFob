@@ -15,9 +15,9 @@ public class AsyncReaderWriterLockDowngradeTests
         var l = new AsyncReaderWriterLock();
         var w = await l.WriteLockAsync();
 
-        var r1 = l.ReadLockAsync().AsTask();
-        var r2 = l.ReadLockAsync().AsTask();
-        var w2 = l.WriteLockAsync().AsTask();
+        var r1 = l.ReadLockAsync().Observe();
+        var r2 = l.ReadLockAsync().Observe();
+        var w2 = l.WriteLockAsync().Observe();
         Assert.Equal(3, l.QueuedCount);
 
         var downgraded = w.DowngradeToRead();
@@ -55,8 +55,8 @@ public class AsyncReaderWriterLockDowngradeTests
         var l = new AsyncReaderWriterLock();
         var w = await l.WriteLockAsync();
 
-        var w2 = l.WriteLockAsync().AsTask();
-        var r3 = l.ReadLockAsync().AsTask();
+        var w2 = l.WriteLockAsync().Observe();
+        var r3 = l.ReadLockAsync().Observe();
         Assert.Equal(2, l.QueuedCount);
 
         // The read acquisition must exist before the grant computation runs: otherwise the lock would look

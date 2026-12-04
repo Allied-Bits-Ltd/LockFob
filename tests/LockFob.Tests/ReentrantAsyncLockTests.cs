@@ -41,7 +41,7 @@ public class ReentrantAsyncLockTests
         var mid = await root.LockNestedAsync();
         var leaf = await mid.LockNestedAsync();
 
-        var stranger = l.LockAsync().AsTask();
+        var stranger = l.LockAsync().Observe();
         Assert.False(stranger.IsCompleted);
         Assert.Equal(1, l.QueuedCount);
 
@@ -117,7 +117,7 @@ public class ReentrantAsyncLockTests
         var l = new ReentrantAsyncLock();
         var scope = await l.LockAsync();
 
-        var stranger = l.LockAsync().AsTask();
+        var stranger = l.LockAsync().Observe();
         Assert.False(stranger.IsCompleted);
 
         // Hold a first child so all 16 must queue on the scope: proves real contention.
@@ -268,7 +268,7 @@ public class ReentrantAsyncLockTests
         Assert.False(l.TryLock(out var s));
         Assert.Null(s);
         Assert.Null(await l.TryLockAsync(TimeSpan.Zero));
-        await Assert.ThrowsAsync<TimeoutException>(() => l.LockAsync(TimeSpan.Zero).AsTask());
+        await Assert.ThrowsAsync<TimeoutException>(() => l.LockAsync(TimeSpan.Zero).Observe());
         Assert.Equal(0, l.QueuedCount);
 
         holder.Dispose();
@@ -286,10 +286,10 @@ public class ReentrantAsyncLockTests
         var first = await parent.LockNestedAsync();
 
         using var cts = new CancellationTokenSource();
-        var canceled = parent.LockNestedAsync(cts.Token).AsTask();
-        var timedOut = parent.LockNestedAsync(TimeSpan.FromSeconds(1)).AsTask();
-        var tryTimedOut = parent.TryLockNestedAsync(TimeSpan.FromSeconds(1)).AsTask();
-        var next = parent.LockNestedAsync().AsTask();
+        var canceled = parent.LockNestedAsync(cts.Token).Observe();
+        var timedOut = parent.LockNestedAsync(TimeSpan.FromSeconds(1)).Observe();
+        var tryTimedOut = parent.TryLockNestedAsync(TimeSpan.FromSeconds(1)).Observe();
+        var next = parent.LockNestedAsync().Observe();
         Assert.Equal(4, parent.QueuedCount);
 
         cts.Cancel();
@@ -321,9 +321,9 @@ public class ReentrantAsyncLockTests
         var holder = await l.LockAsync();
 
         using var cts = new CancellationTokenSource();
-        var canceled = l.LockAsync(cts.Token).AsTask();
-        var timedOut = l.TryLockAsync(TimeSpan.FromSeconds(1)).AsTask();
-        var next = l.LockAsync().AsTask();
+        var canceled = l.LockAsync(cts.Token).Observe();
+        var timedOut = l.TryLockAsync(TimeSpan.FromSeconds(1)).Observe();
+        var next = l.LockAsync().Observe();
 
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled);
@@ -346,10 +346,10 @@ public class ReentrantAsyncLockTests
         cts.Cancel();
 
         // Free (parent has no active child), yet a canceled token still fails the call.
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => parent.LockNestedAsync(cts.Token).AsTask());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => parent.LockNestedAsync(cts.Token).Observe());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => parent.TryLockNestedAsync(TimeSpan.FromSeconds(1), cts.Token).AsTask());
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => l.LockAsync(cts.Token).AsTask());
+            () => parent.TryLockNestedAsync(TimeSpan.FromSeconds(1), cts.Token).Observe());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => l.LockAsync(cts.Token).Observe());
 
         Assert.True(parent.IsActive);
         Assert.Equal(0, parent.QueuedCount);
@@ -359,13 +359,13 @@ public class ReentrantAsyncLockTests
     public async Task InvalidTimeout_ThrowsWithoutStateChange()
     {
         var l = new ReentrantAsyncLock();
-        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.LockAsync(TimeSpan.FromMilliseconds(-2)).AsTask(); });
-        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.TryLockAsync(TimeSpan.MaxValue).AsTask(); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.LockAsync(TimeSpan.FromMilliseconds(-2)).Observe(); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.TryLockAsync(TimeSpan.MaxValue).Observe(); });
         Assert.False(l.IsHeld);
 
         using var parent = await l.LockAsync();
-        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = parent.LockNestedAsync(TimeSpan.MinValue).AsTask(); });
-        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = parent.TryLockNestedAsync(TimeSpan.FromMilliseconds(0xFFFFFFFFL)).AsTask(); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = parent.LockNestedAsync(TimeSpan.MinValue).Observe(); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = parent.TryLockNestedAsync(TimeSpan.FromMilliseconds(0xFFFFFFFFL)).Observe(); });
         Assert.True(parent.IsActive);
     }
 

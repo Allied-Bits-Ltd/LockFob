@@ -255,7 +255,7 @@ internal sealed class Request
 
     public void Bind<T>(ValueTask<T> valueTask, Func<T, bool> isAcquired)
     {
-        Task<T> task = valueTask.AsTask();
+        Observed<T> task = valueTask.Observe();
         _observe = () => ObserveTask(task, isAcquired);
         _result = () => task.Result;
     }
@@ -269,7 +269,7 @@ internal sealed class Request
 
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"#{Id} {Label} {Variant}");
 
-    private static Outcome ObserveTask<T>(Task<T> task, Func<T, bool> isAcquired)
+    private static Outcome ObserveTask<T>(Observed<T> task, Func<T, bool> isAcquired)
     {
         if (!task.IsCompleted)
         {

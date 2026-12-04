@@ -421,7 +421,7 @@ internal sealed class RwDriver : DriverBase
                         }
                         else
                         {
-                            _ = Invoke<AsyncReaderWriterLock.WriteReleaser>(probe, handle.UpgradeAsync, handle.UpgradeAsync, handle.TryUpgradeAsync).AsTask();
+                            _ = Invoke<AsyncReaderWriterLock.WriteReleaser>(probe, handle.UpgradeAsync, handle.UpgradeAsync, handle.TryUpgradeAsync).Observe();
                         }
                     },
                     "upgrade of " + u);

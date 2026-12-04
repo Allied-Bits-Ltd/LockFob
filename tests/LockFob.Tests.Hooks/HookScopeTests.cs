@@ -17,7 +17,7 @@ public class HookScopeTests
     {
         var l = new AsyncLock();
         var holder = await l.LockAsync();
-        var waiter = l.LockAsync().AsTask();
+        var waiter = l.LockAsync().Observe();
 
         var hook = HookScope.On(HookPoint.BeforeComplete, _ => true, () => throw new InvalidOperationException("from hook"));
         AsyncLock.Releaser releaser;
@@ -50,8 +50,8 @@ public class HookScopeTests
     {
         var l = new AsyncLock();
         var holder = await l.LockAsync();
-        var w1 = l.LockAsync().AsTask();
-        var w2 = l.LockAsync().AsTask();
+        var w1 = l.LockAsync().Observe();
+        var w2 = l.LockAsync().Observe();
 
         int completes = 0;
         using (var hook = HookScope.On(HookPoint.BeforeComplete, _ => true, () => completes++))

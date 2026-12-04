@@ -21,7 +21,7 @@ public class AsyncKeyedLockTests
         using var ra = await a;
         Assert.True(ra.IsAcquired);
 
-        var a2 = l.LockAsync("a").AsTask();
+        var a2 = l.LockAsync("a").Observe();
         Assert.False(a2.IsCompleted);
         Assert.False(l.TryLock("a", out var failed));
         Assert.False(failed.IsAcquired);
@@ -72,7 +72,7 @@ public class AsyncKeyedLockTests
 
         var r1 = await l.LockAsync(1);
         var r2 = await l.LockAsync(2);
-        var w1 = l.LockAsync(1).AsTask();
+        var w1 = l.LockAsync(1).Observe();
         Assert.Equal(2, l.Count);
 
         r1.Dispose();
@@ -111,7 +111,7 @@ public class AsyncKeyedLockTests
 
         Assert.True(l.IsHeld("A"));
         Assert.False(l.TryLock("A", out _));
-        var upper = l.LockAsync("A").AsTask();
+        var upper = l.LockAsync("A").Observe();
         Assert.False(upper.IsCompleted);
         Assert.Equal(1, l.Count);
 
@@ -192,7 +192,7 @@ public class AsyncKeyedLockTests
         var ints = new AsyncKeyedLock<int>();
         var ri = await ints.LockAsync(42);
         Assert.False(ints.TryLock(42, out _));
-        var wi = ints.LockAsync(42).AsTask();
+        var wi = ints.LockAsync(42).Observe();
         Assert.False(wi.IsCompleted);
         ri.Dispose();
         Assert.True(await TestUtil.CompletesWithin(wi, s_generous));
@@ -204,7 +204,7 @@ public class AsyncKeyedLockTests
         Assert.False(points.TryLock(new Point(1, 2), out _));
         Assert.True(points.TryLock(new Point(2, 1), out var other));
         other.Dispose();
-        var wp = points.LockAsync(new Point(1, 2)).AsTask();
+        var wp = points.LockAsync(new Point(1, 2)).Observe();
         Assert.False(wp.IsCompleted);
         rp.Dispose();
         Assert.True(await TestUtil.CompletesWithin(wp, s_generous));
@@ -217,7 +217,7 @@ public class AsyncKeyedLockTests
     {
         var l = new AsyncKeyedLock<string>();
 
-        Assert.Throws<ArgumentNullException>(() => { _ = l.LockAsync(null!).AsTask(); });
+        Assert.Throws<ArgumentNullException>(() => { _ = l.LockAsync(null!).Observe(); });
         Assert.Throws<ArgumentNullException>(() => l.TryLock(null!, out _));
         Assert.Equal(0, l.Count);
     }
@@ -235,7 +235,7 @@ public class AsyncKeyedLockTests
         var r = await l.LockAsync("fine");
         Assert.True(l.IsHeld("fine"));
         Assert.Equal(1, l.Count);
-        var w = l.LockAsync("fine").AsTask();
+        var w = l.LockAsync("fine").Observe();
         Assert.False(w.IsCompleted);
         r.Dispose();
         Assert.True(await TestUtil.CompletesWithin(w, s_generous));
@@ -251,11 +251,11 @@ public class AsyncKeyedLockTests
         Assert.Equal(1, l.Count);
 
         // Every key hashes alike, so looking up "boom" must compare it with "fine", and Equals throws.
-        Assert.Throws<InvalidOperationException>(() => { _ = l.LockAsync("boom").AsTask(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = l.LockAsync("boom").Observe(); });
         Assert.Equal(1, l.Count);
 
         Assert.True(l.IsHeld("fine"));
-        var w = l.LockAsync("fine").AsTask();
+        var w = l.LockAsync("fine").Observe();
         Assert.False(w.IsCompleted);
         fine.Dispose();
         Assert.True(await TestUtil.CompletesWithin(w, s_generous));
@@ -321,8 +321,8 @@ public class AsyncKeyedLockTests
         var l = new AsyncKeyedLock<string>();
         using var cts = new CancellationTokenSource();
         var holder = await l.LockAsync("k");
-        var canceled = l.LockAsync("k", cts.Token).AsTask();
-        var next = l.LockAsync("k").AsTask();
+        var canceled = l.LockAsync("k", cts.Token).Observe();
+        var next = l.LockAsync("k").Observe();
 
         cts.Cancel();
         var oce = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled);
@@ -340,7 +340,7 @@ public class AsyncKeyedLockTests
         var l = new AsyncKeyedLock<string>();
         using var cts = new CancellationTokenSource();
         var holder = await l.LockAsync("k", cts.Token);
-        var waiter = l.LockAsync("k", cts.Token).AsTask();
+        var waiter = l.LockAsync("k", cts.Token).Observe();
 
         holder.Dispose();
         Assert.True(await TestUtil.CompletesWithin(waiter, s_generous));

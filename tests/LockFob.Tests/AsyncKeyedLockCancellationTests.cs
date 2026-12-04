@@ -37,16 +37,16 @@ public class AsyncKeyedLockCancellationTests
             switch (i % 4)
             {
                 case 0:
-                    canceled.Add(l.LockAsync(key, cts.Token).AsTask());
+                    canceled.Add(l.LockAsync(key, cts.Token).Observe());
                     break;
                 case 1:
-                    canceled.Add(l.LockAsync(key, TimeSpan.FromMinutes(5), cts.Token).AsTask());
+                    canceled.Add(l.LockAsync(key, TimeSpan.FromMinutes(5), cts.Token).Observe());
                     break;
                 case 2:
-                    throwingTimeouts.Add(l.LockAsync(key, TimeSpan.FromSeconds(1)).AsTask());
+                    throwingTimeouts.Add(l.LockAsync(key, TimeSpan.FromSeconds(1)).Observe());
                     break;
                 default:
-                    tryTimeouts.Add(l.TryLockAsync(key, TimeSpan.FromSeconds(1)).AsTask());
+                    tryTimeouts.Add(l.TryLockAsync(key, TimeSpan.FromSeconds(1)).Observe());
                     break;
             }
         }
@@ -125,7 +125,7 @@ public class AsyncKeyedLockCancellationTests
         var l = new AsyncKeyedLock<string>();
         using var cts = new CancellationTokenSource();
         var holder = await l.LockAsync("k");
-        var waiter = l.LockAsync("k", TimeSpan.FromMinutes(5), cts.Token).AsTask();
+        var waiter = l.LockAsync("k", TimeSpan.FromMinutes(5), cts.Token).Observe();
         Assert.Equal(1, l.Count);
 
         cts.Cancel();
@@ -146,12 +146,12 @@ public class AsyncKeyedLockCancellationTests
 
         var calls = new[]
         {
-            l.LockAsync("k", Timeout.InfiniteTimeSpan, cts.Token).AsTask(),
-            l.LockAsync("k", TimeSpan.Zero, cts.Token).AsTask(),
-            l.LockAsync("k", TimeSpan.FromSeconds(1), cts.Token).AsTask(),
-            l.TryLockAsync("k", Timeout.InfiniteTimeSpan, cts.Token).AsTask(),
-            l.TryLockAsync("k", TimeSpan.Zero, cts.Token).AsTask(),
-            l.TryLockAsync("k", TimeSpan.FromSeconds(1), cts.Token).AsTask(),
+            l.LockAsync("k", Timeout.InfiniteTimeSpan, cts.Token).Observe(),
+            l.LockAsync("k", TimeSpan.Zero, cts.Token).Observe(),
+            l.LockAsync("k", TimeSpan.FromSeconds(1), cts.Token).Observe(),
+            l.TryLockAsync("k", Timeout.InfiniteTimeSpan, cts.Token).Observe(),
+            l.TryLockAsync("k", TimeSpan.Zero, cts.Token).Observe(),
+            l.TryLockAsync("k", TimeSpan.FromSeconds(1), cts.Token).Observe(),
         };
 
         foreach (var call in calls)
@@ -173,9 +173,9 @@ public class AsyncKeyedLockCancellationTests
         var holderA = await l.LockAsync("a");
         var holderB = await l.LockAsync("b");
 
-        var headA = l.LockAsync("a", TimeSpan.FromMinutes(5), cts.Token).AsTask();
-        var nextA = l.LockAsync("a").AsTask();
-        var headB = l.LockAsync("b").AsTask();
+        var headA = l.LockAsync("a", TimeSpan.FromMinutes(5), cts.Token).Observe();
+        var nextA = l.LockAsync("a").Observe();
+        var headB = l.LockAsync("b").Observe();
 
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => headA);
@@ -205,7 +205,7 @@ public class AsyncKeyedLockCancellationTests
         var l = new AsyncKeyedLock<string>(null, time);
         var holder = await l.LockAsync("k");
 
-        var waiter = l.LockAsync("k", TimeSpan.FromSeconds(1)).AsTask();
+        var waiter = l.LockAsync("k", TimeSpan.FromSeconds(1)).Observe();
         Assert.False(waiter.IsCompleted);
         Assert.Equal(2, l.PeekEntryForTesting("k")!.RefCount);
 
@@ -225,7 +225,7 @@ public class AsyncKeyedLockCancellationTests
         var l = new AsyncKeyedLock<string>(null, time);
         var holder = await l.LockAsync("k");
 
-        var waiter = l.TryLockAsync("k", TimeSpan.FromSeconds(1)).AsTask();
+        var waiter = l.TryLockAsync("k", TimeSpan.FromSeconds(1)).Observe();
         time.Advance(TimeSpan.FromMilliseconds(999));
         Assert.False(waiter.IsCompleted);
         time.Advance(TimeSpan.FromMilliseconds(1));
@@ -248,7 +248,7 @@ public class AsyncKeyedLockCancellationTests
         var l = new AsyncKeyedLock<string>(null, time);
         var holder = await l.LockAsync("k");
 
-        var waiter = l.TryLockAsync("k", TimeSpan.FromSeconds(1)).AsTask();
+        var waiter = l.TryLockAsync("k", TimeSpan.FromSeconds(1)).Observe();
         holder.Dispose();
         Assert.True(await TestUtil.CompletesWithin(waiter, s_generous));
         var r = await waiter;
@@ -322,14 +322,14 @@ public class AsyncKeyedLockCancellationTests
         foreach (var timeout in invalid)
         {
             // Validated before the cancellation check and before any lookup.
-            Assert.Throws<ArgumentOutOfRangeException>("timeout", () => { _ = l.LockAsync("k", timeout, cts.Token).AsTask(); });
-            Assert.Throws<ArgumentOutOfRangeException>("timeout", () => { _ = l.TryLockAsync("k", timeout, cts.Token).AsTask(); });
+            Assert.Throws<ArgumentOutOfRangeException>("timeout", () => { _ = l.LockAsync("k", timeout, cts.Token).Observe(); });
+            Assert.Throws<ArgumentOutOfRangeException>("timeout", () => { _ = l.TryLockAsync("k", timeout, cts.Token).Observe(); });
             Assert.Equal(0, l.Count);
         }
 
         // A null key is reported first.
-        Assert.Throws<ArgumentNullException>("key", () => { _ = l.LockAsync(null!, TimeSpan.MinValue).AsTask(); });
-        Assert.Throws<ArgumentNullException>("key", () => { _ = l.TryLockAsync(null!, TimeSpan.MinValue).AsTask(); });
+        Assert.Throws<ArgumentNullException>("key", () => { _ = l.LockAsync(null!, TimeSpan.MinValue).Observe(); });
+        Assert.Throws<ArgumentNullException>("key", () => { _ = l.TryLockAsync(null!, TimeSpan.MinValue).Observe(); });
         Assert.Equal(0, l.Count);
     }
 
@@ -352,12 +352,12 @@ public class AsyncKeyedLockCancellationTests
         var l = new AsyncKeyedLock<string>(null, new ThrowingTimeProvider());
         var holder = await l.LockAsync("k");
 
-        Assert.Throws<NotSupportedException>(() => { _ = l.LockAsync("k", TimeSpan.FromSeconds(1)).AsTask(); });
-        Assert.Throws<NotSupportedException>(() => { _ = l.TryLockAsync("k", TimeSpan.FromSeconds(1)).AsTask(); });
+        Assert.Throws<NotSupportedException>(() => { _ = l.LockAsync("k", TimeSpan.FromSeconds(1)).Observe(); });
+        Assert.Throws<NotSupportedException>(() => { _ = l.TryLockAsync("k", TimeSpan.FromSeconds(1)).Observe(); });
         Assert.Equal(1, l.PeekEntryForTesting("k")!.RefCount);
 
         // No waiter was left queued: a waiter queued now is next in line.
-        var next = l.LockAsync("k").AsTask();
+        var next = l.LockAsync("k").Observe();
         holder.Dispose();
         Assert.True(await TestUtil.CompletesWithin(next, s_generous));
         (await next).Dispose();
@@ -376,7 +376,7 @@ public class AsyncKeyedLockCancellationTests
             int key = i % 7;
             var holder = await l.LockAsync(key);
             using var cts = new CancellationTokenSource();
-            var waiter = l.LockAsync(key, TimeSpan.FromMinutes(5), cts.Token).AsTask();
+            var waiter = l.LockAsync(key, TimeSpan.FromMinutes(5), cts.Token).Observe();
 
             var release = Task.Run(holder.Dispose);
             var cancel = Task.Run(cts.Cancel);

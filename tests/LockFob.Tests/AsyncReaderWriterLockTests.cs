@@ -33,7 +33,7 @@ public class AsyncReaderWriterLockTests
         Assert.False(l.TryWriteLock(out var noWrite));
         Assert.False(noWrite.IsAcquired);
 
-        var wTask = l.WriteLockAsync().AsTask();
+        var wTask = l.WriteLockAsync().Observe();
         Assert.False(wTask.IsCompleted);
         Assert.Equal(1, l.QueuedCount);
 
@@ -66,11 +66,11 @@ public class AsyncReaderWriterLockTests
     {
         var l = new AsyncReaderWriterLock();
         var r1 = await l.ReadLockAsync();
-        var wTask = l.WriteLockAsync().AsTask();
+        var wTask = l.WriteLockAsync().Observe();
 
         Assert.False(l.TryReadLock(out var noRead));
         Assert.False(noRead.IsAcquired);
-        var r2Task = l.ReadLockAsync().AsTask();
+        var r2Task = l.ReadLockAsync().Observe();
         Assert.False(r2Task.IsCompleted);
         Assert.Equal(2, l.QueuedCount);
         Assert.Equal(1, l.CurrentReadCount);
@@ -96,11 +96,11 @@ public class AsyncReaderWriterLockTests
         var l = new AsyncReaderWriterLock();
         var w = await l.WriteLockAsync();
 
-        var r1 = l.ReadLockAsync().AsTask();
-        var r2 = l.ReadLockAsync().AsTask();
-        var r3 = l.ReadLockAsync().AsTask();
-        var w2 = l.WriteLockAsync().AsTask();
-        var r4 = l.ReadLockAsync().AsTask();
+        var r1 = l.ReadLockAsync().Observe();
+        var r2 = l.ReadLockAsync().Observe();
+        var r3 = l.ReadLockAsync().Observe();
+        var w2 = l.WriteLockAsync().Observe();
+        var r4 = l.ReadLockAsync().Observe();
         Assert.Equal(5, l.QueuedCount);
 
         w.Dispose();
@@ -143,13 +143,13 @@ public class AsyncReaderWriterLockTests
         var isWrite = new bool[count];
         // The underlying tasks themselves (not async wrappers): a grant completes them synchronously, so
         // IsCompleted right after a release shows exactly that release's batch.
-        var tasks = new Task[count];
+        var tasks = new IObserved[count];
         for (int i = 0; i < count; i++)
         {
             isWrite[i] = rnd.Next(3) == 0;
             tasks[i] = isWrite[i]
-                ? l.WriteLockAsync().AsTask()
-                : l.ReadLockAsync().AsTask();
+                ? l.WriteLockAsync().Observe()
+                : l.ReadLockAsync().Observe();
         }
 
         // Model: a writer at the head is a batch of its own; otherwise the maximal run of readers.
@@ -206,9 +206,9 @@ public class AsyncReaderWriterLockTests
             current = new IDisposable[batch.Count];
             for (int j = 0; j < batch.Count; j++)
             {
-                current[j] = tasks[batch[j]] is Task<AsyncReaderWriterLock.WriteReleaser> wt
+                current[j] = tasks[batch[j]] is Observed<AsyncReaderWriterLock.WriteReleaser> wt
                     ? await wt
-                    : await (Task<AsyncReaderWriterLock.ReadReleaser>)tasks[batch[j]];
+                    : await (Observed<AsyncReaderWriterLock.ReadReleaser>)tasks[batch[j]];
             }
         }
 
@@ -232,7 +232,7 @@ public class AsyncReaderWriterLockTests
         // Model: holders, and a FIFO queue granted from the head while compatible. An arrival enters at once
         // only if the queue is empty and it is compatible (no barging).
         var isWrite = new List<bool>();
-        var tasks = new List<Task>();
+        var tasks = new List<IObserved>();
         var queue = new List<int>();
         var holders = new List<int>();
         var granted = new HashSet<int>();
@@ -287,9 +287,9 @@ public class AsyncReaderWriterLockTests
                 Assert.True(granted.Contains(i) == tasks[i].IsCompleted, $"step {step}: request {i} model granted={granted.Contains(i)}, actual completed={tasks[i].IsCompleted}");
                 if (granted.Contains(i) && holders.Contains(i) && !releasers.ContainsKey(i))
                 {
-                    releasers[i] = tasks[i] is Task<AsyncReaderWriterLock.WriteReleaser> wt
+                    releasers[i] = tasks[i] is Observed<AsyncReaderWriterLock.WriteReleaser> wt
                         ? await wt
-                        : await (Task<AsyncReaderWriterLock.ReadReleaser>)tasks[i];
+                        : await (Observed<AsyncReaderWriterLock.ReadReleaser>)tasks[i];
                 }
             }
 
@@ -305,7 +305,7 @@ public class AsyncReaderWriterLockTests
                 int i = tasks.Count;
                 bool write = rnd.Next(3) == 0;
                 isWrite.Add(write);
-                tasks.Add(write ? l.WriteLockAsync().AsTask() : l.ReadLockAsync().AsTask());
+                tasks.Add(write ? l.WriteLockAsync().Observe() : l.ReadLockAsync().Observe());
                 if (queue.Count == 0 && CanEnter(write))
                 {
                     Enter(i);
@@ -374,7 +374,7 @@ public class AsyncReaderWriterLockTests
     {
         var l = new AsyncReaderWriterLock();
         var w1 = await l.WriteLockAsync();
-        var waiter = l.WriteLockAsync().AsTask();
+        var waiter = l.WriteLockAsync().Observe();
 
         w1.Dispose();
         Assert.True(await TestUtil.CompletesWithin(waiter, s_generous));
@@ -401,8 +401,8 @@ public class AsyncReaderWriterLockTests
         var l = new AsyncReaderWriterLock();
         var r1 = await l.ReadLockAsync();
         using var cts = new CancellationTokenSource();
-        var wTask = l.WriteLockAsync(cts.Token).AsTask();
-        var r2Task = l.ReadLockAsync().AsTask();
+        var wTask = l.WriteLockAsync(cts.Token).Observe();
+        var r2Task = l.ReadLockAsync().Observe();
         Assert.False(r2Task.IsCompleted);
 
         cts.Cancel();
@@ -429,8 +429,8 @@ public class AsyncReaderWriterLockTests
         var l = new AsyncReaderWriterLock(time);
         var w = await l.WriteLockAsync();
 
-        var throwing = l.ReadLockAsync(TimeSpan.FromSeconds(1)).AsTask();
-        var trying = l.TryReadLockAsync(TimeSpan.FromSeconds(2)).AsTask();
+        var throwing = l.ReadLockAsync(TimeSpan.FromSeconds(1)).Observe();
+        var trying = l.TryReadLockAsync(TimeSpan.FromSeconds(2)).Observe();
         Assert.Equal(2, l.QueuedCount);
 
         time.Advance(TimeSpan.FromSeconds(1));
@@ -450,7 +450,7 @@ public class AsyncReaderWriterLockTests
         Assert.Equal(0, l.QueuedCount);
 
         // Granted before the timeout: acquired, and the later timer firing changes nothing.
-        var granted = l.TryReadLockAsync(TimeSpan.FromSeconds(1)).AsTask();
+        var granted = l.TryReadLockAsync(TimeSpan.FromSeconds(1)).Observe();
         w.Dispose();
         var r = await granted;
         Assert.True(r.IsAcquired);
@@ -464,9 +464,9 @@ public class AsyncReaderWriterLockTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await l.ReadLockAsync(TimeSpan.FromSeconds(1), cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await l.TryReadLockAsync(TimeSpan.Zero, cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await l.ReadLockAsync(cts.Token));
-        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.ReadLockAsync(TimeSpan.FromMilliseconds(-2), cts.Token).AsTask(); });
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.ReadLockAsync(TimeSpan.FromMilliseconds(-2), cts.Token).Observe(); });
         Assert.Equal("timeout", ex.ParamName);
-        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.TryReadLockAsync(TimeSpan.MaxValue).AsTask(); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.TryReadLockAsync(TimeSpan.MaxValue).Observe(); });
 
         Assert.False(l.IsReadHeld);
         Assert.False(l.IsWriteHeld);
@@ -480,8 +480,8 @@ public class AsyncReaderWriterLockTests
         var l = new AsyncReaderWriterLock(time);
         var r1 = await l.ReadLockAsync();
 
-        var throwing = l.WriteLockAsync(TimeSpan.FromSeconds(1)).AsTask();
-        var r2Task = l.ReadLockAsync().AsTask();
+        var throwing = l.WriteLockAsync(TimeSpan.FromSeconds(1)).Observe();
+        var r2Task = l.ReadLockAsync().Observe();
         Assert.False(r2Task.IsCompleted);
 
         // The timed-out writer at the head leaves the queue and the reader behind it enters (I-6).
@@ -491,7 +491,7 @@ public class AsyncReaderWriterLockTests
         var r2 = await r2Task;
         Assert.Equal(2, l.CurrentReadCount);
 
-        var trying = l.TryWriteLockAsync(TimeSpan.FromSeconds(1)).AsTask();
+        var trying = l.TryWriteLockAsync(TimeSpan.FromSeconds(1)).Observe();
         time.Advance(TimeSpan.FromSeconds(1));
         Assert.False((await trying).IsAcquired);
         Assert.Equal(0, l.QueuedCount);
@@ -502,7 +502,7 @@ public class AsyncReaderWriterLockTests
         Assert.False((await l.TryWriteLockAsync(TimeSpan.Zero)).IsAcquired);
         Assert.Equal(0, l.QueuedCount);
 
-        var granted = l.TryWriteLockAsync(TimeSpan.FromSeconds(1)).AsTask();
+        var granted = l.TryWriteLockAsync(TimeSpan.FromSeconds(1)).Observe();
         r1.Dispose();
         r2.Dispose();
         var w = await granted;
@@ -516,9 +516,9 @@ public class AsyncReaderWriterLockTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await l.WriteLockAsync(TimeSpan.FromSeconds(1), cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await l.TryWriteLockAsync(TimeSpan.Zero, cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await l.WriteLockAsync(cts.Token));
-        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.WriteLockAsync(TimeSpan.MinValue, cts.Token).AsTask(); });
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.WriteLockAsync(TimeSpan.MinValue, cts.Token).Observe(); });
         Assert.Equal("timeout", ex.ParamName);
-        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.TryWriteLockAsync(TimeSpan.FromMilliseconds(0xFFFFFFFF)).AsTask(); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.TryWriteLockAsync(TimeSpan.FromMilliseconds(0xFFFFFFFF)).Observe(); });
 
         Assert.False(l.IsReadHeld);
         Assert.False(l.IsWriteHeld);
@@ -532,8 +532,8 @@ public class AsyncReaderWriterLockTests
         var l = new AsyncReaderWriterLock(time);
         var r1 = await l.ReadLockAsync();
 
-        Assert.Throws<InvalidOperationException>(() => { _ = l.WriteLockAsync(TimeSpan.FromSeconds(1)).AsTask(); });
-        Assert.Throws<InvalidOperationException>(() => { _ = l.TryWriteLockAsync(TimeSpan.FromSeconds(1)).AsTask(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = l.WriteLockAsync(TimeSpan.FromSeconds(1)).Observe(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = l.TryWriteLockAsync(TimeSpan.FromSeconds(1)).Observe(); });
         Assert.Equal(0, l.QueuedCount);
 
         // No writer left queued: a new reader enters immediately.
@@ -549,11 +549,11 @@ public class AsyncReaderWriterLockTests
     {
         var l = new AsyncReaderWriterLock();
         var outer = await l.ReadLockAsync();
-        var writer = l.WriteLockAsync().AsTask();
+        var writer = l.WriteLockAsync().Observe();
 
         // The holder of a read lock asks again while a writer is queued: the request queues behind the
         // writer, which waits for the outer read to be released — a documented deadlock (no recursion).
-        var inner = l.ReadLockAsync().AsTask();
+        var inner = l.ReadLockAsync().Observe();
         Assert.False(await TestUtil.CompletesWithin(inner, TimeSpan.FromMilliseconds(200)));
         Assert.False(writer.IsCompleted);
 
@@ -572,8 +572,8 @@ public class AsyncReaderWriterLockTests
     {
         var l = new AsyncReaderWriterLock();
         var w = await l.WriteLockAsync();
-        var r1 = l.ReadLockAsync().AsTask();
-        var r2 = l.ReadLockAsync().AsTask();
+        var r1 = l.ReadLockAsync().Observe();
+        var r2 = l.ReadLockAsync().Observe();
 
         Task releaseTask;
         using (ExecutionContext.SuppressFlow())

@@ -20,7 +20,7 @@ public class AsyncLockCancellationTests
         var l = new AsyncLock(time);
         var holder = await l.LockAsync();
 
-        var waiter = l.LockAsync(TimeSpan.FromSeconds(1)).AsTask();
+        var waiter = l.LockAsync(TimeSpan.FromSeconds(1)).Observe();
         Assert.False(waiter.IsCompleted);
         Assert.Equal(1, l.QueuedCount);
 
@@ -42,7 +42,7 @@ public class AsyncLockCancellationTests
         var l = new AsyncLock(time);
         var holder = await l.LockAsync();
 
-        var waiter = l.TryLockAsync(TimeSpan.FromSeconds(1)).AsTask();
+        var waiter = l.TryLockAsync(TimeSpan.FromSeconds(1)).Observe();
         Assert.False(waiter.IsCompleted);
 
         time.Advance(TimeSpan.FromSeconds(1));
@@ -61,7 +61,7 @@ public class AsyncLockCancellationTests
         var l = new AsyncLock(time);
         var holder = await l.LockAsync();
 
-        var waiter = l.TryLockAsync(TimeSpan.FromSeconds(1)).AsTask();
+        var waiter = l.TryLockAsync(TimeSpan.FromSeconds(1)).Observe();
         holder.Dispose();
 
         var r = await waiter;
@@ -134,15 +134,15 @@ public class AsyncLockCancellationTests
 
         foreach (var timeout in invalid)
         {
-            var ex1 = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.LockAsync(timeout).AsTask(); });
+            var ex1 = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.LockAsync(timeout).Observe(); });
             Assert.Equal("timeout", ex1.ParamName);
-            var ex2 = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.TryLockAsync(timeout).AsTask(); });
+            var ex2 = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.TryLockAsync(timeout).Observe(); });
             Assert.Equal("timeout", ex2.ParamName);
 
             // Validation precedes the cancellation check.
             using var cts = new CancellationTokenSource();
             cts.Cancel();
-            Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.LockAsync(timeout, cts.Token).AsTask(); });
+            Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.LockAsync(timeout, cts.Token).Observe(); });
 
             Assert.False(l.IsHeld);
             Assert.Equal(0, l.QueuedCount);
@@ -186,7 +186,7 @@ public class AsyncLockCancellationTests
         var holder = await l.LockAsync();
         using var cts = new CancellationTokenSource();
 
-        var waiter = l.LockAsync(cts.Token).AsTask();
+        var waiter = l.LockAsync(cts.Token).Observe();
         Assert.Equal(1, l.QueuedCount);
         cts.Cancel();
 
@@ -205,7 +205,7 @@ public class AsyncLockCancellationTests
         var holder = await l.LockAsync();
         using var cts = new CancellationTokenSource();
 
-        var waiter = l.TryLockAsync(TimeSpan.FromSeconds(1), cts.Token).AsTask();
+        var waiter = l.TryLockAsync(TimeSpan.FromSeconds(1), cts.Token).Observe();
         cts.Cancel();
 
         var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter);
@@ -224,8 +224,8 @@ public class AsyncLockCancellationTests
         var l = new AsyncLock();
         var holder = await l.LockAsync();
         using var cts1 = new CancellationTokenSource();
-        var w1 = l.LockAsync(cts1.Token).AsTask();
-        var w2 = l.LockAsync().AsTask();
+        var w1 = l.LockAsync(cts1.Token).Observe();
+        var w2 = l.LockAsync().Observe();
 
         cts1.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => w1);
@@ -246,7 +246,7 @@ public class AsyncLockCancellationTests
         var l = new AsyncLock();
         var holder = await l.LockAsync();
         using var cts = new CancellationTokenSource();
-        _ = l.LockAsync(cts.Token).AsTask();
+        _ = l.LockAsync(cts.Token).Observe();
 
         Assert.Equal(1, l.QueuedCount);
         cts.Cancel();
@@ -266,7 +266,7 @@ public class AsyncLockCancellationTests
         var l = new AsyncLock();
         var holder = await l.LockAsync();
         using var cts = new CancellationTokenSource();
-        var waiter = l.LockAsync(cts.Token).AsTask();
+        var waiter = l.LockAsync(cts.Token).Observe();
 
         holder.Dispose();
         cts.Cancel();
@@ -292,7 +292,7 @@ public class AsyncLockCancellationTests
             var l = new AsyncLock();
             var holder = await l.LockAsync();
             using var cts = new CancellationTokenSource();
-            var waiter = l.LockAsync(cts.Token).AsTask();
+            var waiter = l.LockAsync(cts.Token).Observe();
             int spin = rng.Next(0, 64);
             bool releaseFirst = rng.Next(2) == 0;
 
@@ -308,7 +308,7 @@ public class AsyncLockCancellationTests
                 b = Task.Run(() => holder.Dispose());
             }
 
-            var all = Task.WhenAll(a, b, waiter.ContinueWith(static _ => { }, TaskScheduler.Default));
+            var all = Task.WhenAll(a, b, waiter.Task.ContinueWith(static _ => { }, TaskScheduler.Default));
             Assert.True(await TestUtil.CompletesWithin(all, s_generous), $"Hang: seed={seed} iteration={i}");
 
             if (waiter.Status == TaskStatus.RanToCompletion)
@@ -348,7 +348,7 @@ public class AsyncLockCancellationTests
             var time = new FakeTimeProvider();
             var l = new AsyncLock(time);
             var holder = await l.LockAsync();
-            var waiter = l.LockAsync(TimeSpan.FromSeconds(1)).AsTask();
+            var waiter = l.LockAsync(TimeSpan.FromSeconds(1)).Observe();
             int spin = rng.Next(0, 64);
             bool releaseFirst = rng.Next(2) == 0;
 
@@ -364,7 +364,7 @@ public class AsyncLockCancellationTests
                 b = Task.Run(() => holder.Dispose());
             }
 
-            var all = Task.WhenAll(a, b, waiter.ContinueWith(static _ => { }, TaskScheduler.Default));
+            var all = Task.WhenAll(a, b, waiter.Task.ContinueWith(static _ => { }, TaskScheduler.Default));
             Assert.True(await TestUtil.CompletesWithin(all, s_generous), $"Hang: seed={seed} iteration={i}");
 
             if (waiter.Status == TaskStatus.RanToCompletion)
@@ -403,7 +403,7 @@ public class AsyncLockCancellationTests
         var tasks = new Task<AsyncLock.Releaser>[Count];
         for (int i = 0; i < Count; i++)
         {
-            tasks[i] = l.LockAsync(cts.Token).AsTask();
+            tasks[i] = l.LockAsync(cts.Token).Observe();
         }
 
         Assert.Equal(Count, l.QueuedCount);
@@ -426,7 +426,7 @@ public class AsyncLockCancellationTests
 
         // The caller gives up waiting, but the wait itself is still queued: it gets the lock on release
         // and nobody ever disposes that releaser. This is why native timeouts/cancellation exist.
-        var abandoned = l.LockAsync().AsTask();
+        var abandoned = l.LockAsync().Observe();
         var winner = await Task.WhenAny(abandoned, Task.Delay(10));
         Assert.NotSame(abandoned, winner);
 
@@ -444,7 +444,7 @@ public class AsyncLockCancellationTests
         var time = new HookedTimeProvider { ThrowOnTimerDispose = true };
         var l = new AsyncLock(time);
         var holder = await l.LockAsync();
-        var waiter = l.LockAsync(TimeSpan.FromHours(1)).AsTask();
+        var waiter = l.LockAsync(TimeSpan.FromHours(1)).Observe();
         Assert.Equal(1, time.TimersCreated);
 
         holder.Dispose();
@@ -463,7 +463,7 @@ public class AsyncLockCancellationTests
         var time = new HookedTimeProvider { ThrowOnTimerDispose = true };
         var l = new AsyncLock(time);
         var holder = await l.LockAsync();
-        var waiter = l.LockAsync(TimeSpan.FromSeconds(1)).AsTask();
+        var waiter = l.LockAsync(TimeSpan.FromSeconds(1)).Observe();
 
         time.Inner.Advance(TimeSpan.FromSeconds(1));
 
@@ -480,7 +480,7 @@ public class AsyncLockCancellationTests
         var l = new AsyncLock();
         var holder = await l.LockAsync();
         var copy = holder;
-        var waiter = l.LockAsync().AsTask();
+        var waiter = l.LockAsync().Observe();
 
         holder.Dispose();
         holder.Dispose();
@@ -502,8 +502,8 @@ public class AsyncLockCancellationTests
         var l = new AsyncLock(time);
         var holder = await l.LockAsync();
 
-        Assert.Throws<InvalidOperationException>(() => { _ = l.LockAsync(TimeSpan.FromSeconds(1)).AsTask(); });
-        Assert.Throws<InvalidOperationException>(() => { _ = l.TryLockAsync(TimeSpan.FromSeconds(1)).AsTask(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = l.LockAsync(TimeSpan.FromSeconds(1)).Observe(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = l.TryLockAsync(TimeSpan.FromSeconds(1)).Observe(); });
 
         Assert.Equal(0, l.QueuedCount);
         holder.Dispose();

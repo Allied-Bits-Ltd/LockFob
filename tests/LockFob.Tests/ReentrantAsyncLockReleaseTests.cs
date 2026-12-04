@@ -22,7 +22,7 @@ public class ReentrantAsyncLockReleaseTests
         var l = new ReentrantAsyncLock();
         var parent = await l.LockAsync();
         var child = await parent.LockNestedAsync();
-        var stranger = l.LockAsync().AsTask();
+        var stranger = l.LockAsync().Observe();
 
         // Returns immediately; the release is deferred until the child is done.
         parent.Dispose();
@@ -49,7 +49,7 @@ public class ReentrantAsyncLockReleaseTests
         var a = await l.LockAsync();
         var b = await a.LockNestedAsync();
         var c = await b.LockNestedAsync();
-        var stranger = l.LockAsync().AsTask();
+        var stranger = l.LockAsync().Observe();
 
         a.Dispose();
         Assert.True(l.IsHeld);
@@ -77,16 +77,16 @@ public class ReentrantAsyncLockReleaseTests
         var l = new ReentrantAsyncLock();
         var parent = await l.LockAsync();
         var first = await parent.LockNestedAsync();
-        var w1 = parent.LockNestedAsync().AsTask();
-        var w2 = parent.LockNestedAsync().AsTask();
-        var w3 = parent.LockNestedAsync().AsTask();
-        var stranger = l.LockAsync().AsTask();
+        var w1 = parent.LockNestedAsync().Observe();
+        var w2 = parent.LockNestedAsync().Observe();
+        var w3 = parent.LockNestedAsync().Observe();
+        var stranger = l.LockAsync().Observe();
         Assert.Equal(3, parent.QueuedCount);
 
         parent.Dispose();
 
         // Requests made after Dispose are refused; those queued before it are still served.
-        Assert.Throws<ObjectDisposedException>(() => { _ = parent.LockNestedAsync().AsTask(); });
+        Assert.Throws<ObjectDisposedException>(() => { _ = parent.LockNestedAsync().Observe(); });
         Assert.Equal(3, parent.QueuedCount);
 
         first.Dispose();
@@ -145,21 +145,21 @@ public class ReentrantAsyncLockReleaseTests
 
         static void AssertRefusesNested(Scope scope, CancellationToken canceled)
         {
-            var ode = Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync().AsTask(); });
+            var ode = Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync().Observe(); });
 
             // Same ObjectName on every target (net10's ThrowIf uses the type's full name).
             Assert.Equal(typeof(Scope).FullName, ode.ObjectName);
-            Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync(TimeSpan.FromSeconds(1)).AsTask(); });
-            Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync(TimeSpan.Zero).AsTask(); });
-            Assert.Throws<ObjectDisposedException>(() => { _ = scope.TryLockNestedAsync(TimeSpan.FromSeconds(1)).AsTask(); });
-            Assert.Throws<ObjectDisposedException>(() => { _ = scope.TryLockNestedAsync(TimeSpan.Zero).AsTask(); });
+            Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync(TimeSpan.FromSeconds(1)).Observe(); });
+            Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync(TimeSpan.Zero).Observe(); });
+            Assert.Throws<ObjectDisposedException>(() => { _ = scope.TryLockNestedAsync(TimeSpan.FromSeconds(1)).Observe(); });
+            Assert.Throws<ObjectDisposedException>(() => { _ = scope.TryLockNestedAsync(TimeSpan.Zero).Observe(); });
             Assert.Throws<ObjectDisposedException>(() => scope.TryLockNested(out _));
 
             // Order: argument validation, then the disposed check, then the pre-canceled check.
-            Assert.Throws<ArgumentOutOfRangeException>(() => { _ = scope.LockNestedAsync(TimeSpan.FromMilliseconds(-2)).AsTask(); });
-            Assert.Throws<ArgumentOutOfRangeException>(() => { _ = scope.TryLockNestedAsync(TimeSpan.MaxValue).AsTask(); });
-            Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync(canceled).AsTask(); });
-            Assert.Throws<ObjectDisposedException>(() => { _ = scope.TryLockNestedAsync(TimeSpan.FromSeconds(1), canceled).AsTask(); });
+            Assert.Throws<ArgumentOutOfRangeException>(() => { _ = scope.LockNestedAsync(TimeSpan.FromMilliseconds(-2)).Observe(); });
+            Assert.Throws<ArgumentOutOfRangeException>(() => { _ = scope.TryLockNestedAsync(TimeSpan.MaxValue).Observe(); });
+            Assert.Throws<ObjectDisposedException>(() => { _ = scope.LockNestedAsync(canceled).Observe(); });
+            Assert.Throws<ObjectDisposedException>(() => { _ = scope.TryLockNestedAsync(TimeSpan.FromSeconds(1), canceled).Observe(); });
 
             Assert.Equal(0, scope.QueuedCount);
             Assert.False(scope.IsActive);
@@ -197,7 +197,7 @@ public class ReentrantAsyncLockReleaseTests
         // Double dispose of a scope whose release is deferred.
         var parent = await l.LockAsync();
         var child = await parent.LockNestedAsync();
-        var stranger = l.LockAsync().AsTask();
+        var stranger = l.LockAsync().Observe();
         parent.Dispose();
         parent.Dispose();
         Assert.True(child.IsActive);
@@ -208,7 +208,7 @@ public class ReentrantAsyncLockReleaseTests
         var s = await stranger;
 
         // Disposing released scopes again must not release the stranger's (or anyone else's) lease.
-        var next = l.LockAsync().AsTask();
+        var next = l.LockAsync().Observe();
         child.Dispose();
         parent.Dispose();
         Assert.True(s.IsActive);
@@ -232,7 +232,7 @@ public class ReentrantAsyncLockReleaseTests
         var current = await ancestor.LockNestedAsync();
 
         // Code running under `current` acquires through its ancestor: it queues behind `current` itself.
-        var t = ancestor.LockNestedAsync().AsTask();
+        var t = ancestor.LockNestedAsync().Observe();
         Assert.False(await TestUtil.CompletesWithin(t, s_deadlockProbe));
         Assert.Equal(1, ancestor.QueuedCount);
 
@@ -255,7 +255,7 @@ public class ReentrantAsyncLockReleaseTests
         var holder = await l.LockAsync();
 
         // A scope holder calling LockAsync is a stranger waiting for itself.
-        var t = l.LockAsync().AsTask();
+        var t = l.LockAsync().Observe();
         Assert.False(await TestUtil.CompletesWithin(t, s_deadlockProbe));
 
         holder.Dispose();
@@ -284,9 +284,9 @@ public class ReentrantAsyncLockReleaseTests
         var parent = await l.LockAsync();
         var child = await parent.LockNestedAsync();
         var nested = timeout
-            ? parent.LockNestedAsync(TimeSpan.FromSeconds(1)).AsTask()
-            : parent.LockNestedAsync(cts.Token).AsTask();
-        var stranger = l.LockAsync().AsTask();
+            ? parent.LockNestedAsync(TimeSpan.FromSeconds(1)).Observe()
+            : parent.LockNestedAsync(cts.Token).Observe();
+        var stranger = l.LockAsync().Observe();
         parent.Dispose();
         Assert.Equal(1, parent.QueuedCount);
 
@@ -321,10 +321,10 @@ public class ReentrantAsyncLockReleaseTests
         var parent = await l.LockAsync();
         var child = await parent.LockNestedAsync();
         var head = timeout
-            ? parent.LockNestedAsync(TimeSpan.FromSeconds(1)).AsTask()
-            : parent.LockNestedAsync(cts.Token).AsTask();
-        var behind = parent.LockNestedAsync().AsTask();
-        var stranger = l.LockAsync().AsTask();
+            ? parent.LockNestedAsync(TimeSpan.FromSeconds(1)).Observe()
+            : parent.LockNestedAsync(cts.Token).Observe();
+        var behind = parent.LockNestedAsync().Observe();
+        var stranger = l.LockAsync().Observe();
         parent.Dispose();
         Assert.Equal(2, parent.QueuedCount);
 

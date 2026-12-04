@@ -19,5 +19,6 @@
     <ProjectReference Include="..\..\src\LockFob\LockFob.csproj" Aliases="shipped" />
     <Using Include="Xunit" />
     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\LockFob.Tests\Observed.cs" Link="Observed.cs" />
   </ItemGroup>
 </Project>

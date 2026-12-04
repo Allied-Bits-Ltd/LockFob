@@ -103,7 +103,7 @@ public class AsyncKeyedLockInterleavingTests
         {
             // Enqueued, then canceled before the token is registered: registering runs the callback
             // synchronously, which aborts the waiter and gives back its reference.
-            waiter = l.LockAsync("k", TimeSpan.FromMinutes(5), cts.Token).AsTask();
+            waiter = l.LockAsync("k", TimeSpan.FromMinutes(5), cts.Token).Observe();
             Assert.True(hook.Fired);
         }
 
@@ -135,7 +135,7 @@ public class AsyncKeyedLockInterleavingTests
         }
 
         using var cts = new CancellationTokenSource();
-        var waiter = l.LockAsync("k", cts.Token).AsTask();
+        var waiter = l.LockAsync("k", cts.Token).Observe();
         Assert.Equal(2, Volatile.Read(ref entry!.RefCount));
         int refCountAtComplete = -1;
         bool completedAtHook = true;
@@ -171,7 +171,7 @@ public class AsyncKeyedLockInterleavingTests
         var l = new AsyncKeyedLock<string>();
         var holder = await l.LockAsync("k");
         using var cts = new CancellationTokenSource();
-        var waiter = l.LockAsync("k", TimeSpan.FromMinutes(5), cts.Token).AsTask();
+        var waiter = l.LockAsync("k", TimeSpan.FromMinutes(5), cts.Token).Observe();
 
         using (var hook = HookScope.On(HookPoint.BeforeComplete, _ => true, cts.Cancel))
         {
