@@ -318,11 +318,23 @@ internal static class Libs
         new("DotNext.RW [queue-based; ordering per library]", true, () => new DotNextRwAdapter()),
     ];
 
-    public static IEnumerable<string> MutexNames => Mutex.Select(x => x.Name);
+    public static IEnumerable<string> MutexNames => Mutex.Select(x => x.Name).Where(Selected);
 
-    public static IEnumerable<string> KeyedNames => Keyed.Select(x => x.Name);
+    public static IEnumerable<string> KeyedNames => Keyed.Select(x => x.Name).Where(Selected);
 
-    public static IEnumerable<string> RwNames => Rw.Select(x => x.Name);
+    public static IEnumerable<string> RwNames => Rw.Select(x => x.Name).Where(Selected);
+
+    /// <summary>
+    /// Whether a library is timed: all of them, unless LOCKFOB_BENCH_LIBS lists name prefixes (comma-separated, e.g.
+    /// "LockFob" for LockFob's own rows only, when comparing versions of LockFob). Validation always covers every library.
+    /// </summary>
+    public static bool Selected(string name)
+    {
+        string? only = Environment.GetEnvironmentVariable("LOCKFOB_BENCH_LIBS");
+        return string.IsNullOrWhiteSpace(only)
+            || only.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal));
+    }
 
     public static T Create<T>(LibInfo<T>[] set, string name) => set.First(x => x.Name == name).Create();
 }

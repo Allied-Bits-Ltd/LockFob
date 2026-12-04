@@ -66,7 +66,7 @@ public class MutexCancelBench
 
     // NeoSmart is excluded: validation shows it loses wake-ups when cancellations are immediately followed by a release
     // (surviving waiters are never granted), so this scenario would hang indefinitely. See validation-results in the report.
-    public IEnumerable<string> Names => Libs.Mutex.Where(x => !x.Name.StartsWith("NeoSmart", StringComparison.Ordinal)).Select(x => x.Name);
+    public IEnumerable<string> Names => Libs.Mutex.Where(x => !x.Name.StartsWith("NeoSmart", StringComparison.Ordinal)).Select(x => x.Name).Where(Libs.Selected);
 
     [GlobalSetup]
     public void Setup() => _l = Libs.Create(Libs.Mutex, Lib);
