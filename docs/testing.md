@@ -4,7 +4,7 @@ LockFob is tested in several layers. Each finds a different kind of problem, and
 correctness; this page says what each one does and what it does not. Results per platform are recorded in
 [platform-results.md](platform-results.md).
 
-Run the main suite from the repository root (on Windows it runs `net10.0` and `net481`, elsewhere `net10.0` only):
+Run the main suite from the repository root (on Windows it runs `net11.0`, `net10.0` and `net481`, elsewhere `net11.0` and `net10.0`):
 
 ```
 dotnet test --project tests/LockFob.Tests -c Release
@@ -177,7 +177,8 @@ deletes the remote work directory. The strong-name key policy is the same as for
 script header). PowerShell 7 must be installed on the host. The script looks for it on `PATH` and in the usual
 install locations, preview builds included.
 
-Requirements: the .NET 10 SDK on every machine. Windows also needs the .NET Framework 4.8.1 targeting pack, IIS
+Requirements: the .NET 11 SDK (pinned in `global.json`) and the .NET 10 runtime on every machine (the hosts, the
+Native AOT smoke app, Coyote and the stress runner target `net10.0`). Windows also needs the .NET Framework 4.8.1 targeting pack, IIS
 Express for ClassicAspNet, and the MAUI workload with the Windows App SDK. macOS needs the `maui-maccatalyst` and
 `maui-ios` workloads, the Xcode version they require, and an iOS Simulator runtime (Xcode > Settings > Components).
 The iOS host runs on a simulator device named "LockFob host (iPhone)", created on first use with the newest iOS
