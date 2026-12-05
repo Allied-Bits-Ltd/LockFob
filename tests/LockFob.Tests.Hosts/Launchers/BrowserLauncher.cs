@@ -228,8 +228,19 @@ internal sealed class BrowserLauncher : IHostLauncher
             Directory.CreateDirectory(profile);
             ProcessStartInfo psi = StartInfo(browser.Browser.Kind, browser.Executable, profile, pageUrl);
             using var process = new Process { StartInfo = psi };
+            int browserGroup = 0;   // the browser's own process group (macOS), once its pid line arrived
             process.OutputDataReceived += (_, e) => tail.Add(e.Data);
-            process.ErrorDataReceived += (_, e) => tail.Add(e.Data);
+            process.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is { } line && line.StartsWith(GroupPidPrefix, StringComparison.Ordinal)
+                    && int.TryParse(line.AsSpan(GroupPidPrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out int pid))
+                {
+                    Volatile.Write(ref browserGroup, pid);
+                    LastProcessId = pid;
+                    return;
+                }
+                tail.Add(e.Data);
+            };
             try
             {
                 process.Start();
@@ -275,6 +286,9 @@ internal sealed class BrowserLauncher : IHostLauncher
             }
             finally
             {
+                // The browser's own group first (it holds the browser and any helper that stayed in the group, also
+                // detached ones), then whatever is left of the process tree started here.
+                KillGroup(Volatile.Read(ref browserGroup));
                 if (!process.HasExited)
                     ProcessTree.Kill(process);
             }
@@ -282,6 +296,37 @@ internal sealed class BrowserLauncher : IHostLauncher
         finally
         {
             DeleteProfile(profile);
+        }
+    }
+
+    /// <summary>First stderr line of the macOS launch wrapper: the browser's pid, which is also its process group.</summary>
+    private const string GroupPidPrefix = "LOCKFOB_BROWSER_PGID=";
+
+    /// <summary>
+    /// macOS launch wrapper (see <see cref="StartInfo"/>): with job control on (<c>set -m</c>), the browser started in the
+    /// background becomes the leader of a new process group. The shell prints its pid and waits for it.
+    /// </summary>
+    private const string GroupLaunchScript =
+        "set -m; \"$@\" & pid=$!; echo \"" + GroupPidPrefix + "$pid\" >&2; wait \"$pid\"";
+
+    /// <summary>SIGKILLs the whole process group <paramref name="group"/> (0: none known); best effort, bounded.</summary>
+    private static void KillGroup(int group)
+    {
+        if (group <= 1)
+            return;
+        try
+        {
+            using var kill = Process.Start(new ProcessStartInfo("/bin/kill", ["-KILL", "--", "-" + group.ToString(CultureInfo.InvariantCulture)])
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            kill?.WaitForExit(5_000);
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            // The group is gone already, or kill is unavailable; the process tree kill below still runs.
         }
     }
 
@@ -389,6 +434,14 @@ internal sealed class BrowserLauncher : IHostLauncher
         }
     }
 
+    /// <remarks>
+    /// On macOS the browser runs in a process group of its own, started through <c>/bin/sh</c> with job control
+    /// (<see cref="GroupLaunchScript"/>). Started directly, the browser and its helpers would share the test runner's
+    /// process group, and killing a headless Edge then sometimes brought down the test run itself: on hosted macOS CI
+    /// runners the run ended with SIGHUP (exit code 129) or hung until the job's time limit, every time while the
+    /// self-test that kills a browser was running. In its own group nothing the browser signals reaches the test run,
+    /// and the whole group is killed when the run ends.
+    /// </remarks>
     private static ProcessStartInfo StartInfo(BrowserKind kind, string executable, string profile, Uri url)
     {
         var psi = new ProcessStartInfo
@@ -398,6 +451,14 @@ internal sealed class BrowserLauncher : IHostLauncher
             RedirectStandardError = true,
             UseShellExecute = false,
         };
+        if (OperatingSystem.IsMacOS())
+        {
+            psi.FileName = "/bin/sh";
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(GroupLaunchScript);
+            psi.ArgumentList.Add("lockfob-browser");   // $0
+            psi.ArgumentList.Add(executable);          // $1: the browser; its arguments follow
+        }
         if (kind == BrowserKind.Firefox)
         {
             psi.ArgumentList.Add("-headless");
