@@ -120,7 +120,15 @@ internal static class Validation
     {
         string? failure;
         var task = Task.Run(body);
-        if (await Task.WhenAny(task, Task.Delay(Watchdog)) != task)
+        bool finished;
+        using (var watchdogTimer = new CancellationTokenSource())
+        {
+            // Cancellable delay: once the body finishes, the watchdog's timer is stopped (CA2027).
+            finished = await Task.WhenAny(task, Task.Delay(Watchdog, watchdogTimer.Token)) == task;
+            watchdogTimer.Cancel();
+        }
+
+        if (!finished)
         {
             failure = $"did not complete within {Watchdog.TotalSeconds:0}s (hang / lost wake-up)";
         }

@@ -96,12 +96,25 @@ using (var watchdog = new Watchdog(
 {
     var runs = scenarios.Select(s => s.RunAsync(stop.Token)).ToArray();
     var all = Task.WhenAll(runs);
-    _ = await Task.WhenAny(all, Task.Delay(TimeSpan.FromSeconds(seconds)));
+    // Cancellable delays: once the race is decided, their timers are stopped (CA2027).
+    using (var runTimer = new CancellationTokenSource())
+    {
+        _ = await Task.WhenAny(all, Task.Delay(TimeSpan.FromSeconds(seconds), runTimer.Token));
+        runTimer.Cancel();
+    }
+
     stop.Cancel();
 
     // Holders finish their current iteration; give them generous time (the watchdog keeps running meanwhile).
     var drainLimit = TimeSpan.FromSeconds(Math.Max(60, stallSeconds * 3));
-    if (await Task.WhenAny(all, Task.Delay(drainLimit)) != all)
+    bool drained;
+    using (var drainTimer = new CancellationTokenSource())
+    {
+        drained = await Task.WhenAny(all, Task.Delay(drainLimit, drainTimer.Token)) == all;
+        drainTimer.Cancel();
+    }
+
+    if (!drained)
     {
         Console.WriteLine($"Workers did not finish within {drainLimit.TotalSeconds:F0} s of the stop request.");
         foreach (var s in scenarios.Where(s => !s.Finished))

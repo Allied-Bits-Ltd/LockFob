@@ -44,21 +44,21 @@ LockFob is distributed as a single package, [AlliedBits.LockFob](https://www.nug
 dotnet add package AlliedBits.LockFob
 ```
 
-On `net10.0` the package has no dependencies. On `netstandard2.0` it depends on `System.Threading.Tasks.Extensions`
+On `net11.0` and `net10.0` the package has no dependencies. On `netstandard2.0` it depends on `System.Threading.Tasks.Extensions`
 and `Microsoft.Bcl.TimeProvider`.
 
 ## Supported platforms and frameworks
 
 The package supports:
 
-* .NET 10.0 (a dedicated assembly is provided)
+* .NET 11.0 and .NET 10.0 (a dedicated assembly for each)
 * Anything that loads .NET Standard 2.0 assemblies, such as .NET Framework
 
 ...on any operating system capable of running them.
 
 ## Testing
 
-LockFob is tested in layers: unit and regression tests on `net10.0` and `net481`, hooked deterministic interleavings,
+LockFob is tested in layers: unit and regression tests on `net11.0`, `net10.0` and `net481`, hooked deterministic interleavings,
 model-based property tests, Coyote systematic testing, a stress runner with a watchdog, and a Native AOT smoke app.
 Host-application tests also run shared scenarios inside real applications: console (including server GC and a
 restricted thread pool), Native AOT, worker, ASP.NET Core, Blazor WebAssembly in a headless browser, WinForms and WPF
