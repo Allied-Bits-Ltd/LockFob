@@ -15,3 +15,4 @@ build/*.snk
 /docs/api/
 # Private, machine-specific agent notes (see CLAUDE.md).
 CLAUDE.local.md
+/graphify-out/
