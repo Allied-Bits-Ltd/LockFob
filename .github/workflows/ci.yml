@@ -43,17 +43,19 @@ jobs:
         with:
           persist-credentials: false
 
-      # SDK from global.json (10.0.x). The .NET 8 install provides the runtime the Coyote CLI tool needs.
+      # SDK from global.json (11.0.x); .NET 10 for the net10.0 targets; .NET 8 for the Coyote CLI tool's runtime.
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-          dotnet-version: 8.0.x
+          dotnet-version: |
+            8.0.x
+            10.0.x
 
       - name: Build
         run: dotnet build LockFob.slnx -c Release
 
-      # On Windows LockFob.Tests runs net10.0 and net481; elsewhere net10.0 only.
+      # On Windows LockFob.Tests runs net11.0, net10.0 and net481; elsewhere net11.0 and net10.0.
       - name: Test - LockFob.Tests
         run: >
           dotnet test --project tests/LockFob.Tests -c Release --no-build
@@ -104,6 +106,7 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          dotnet-version: 10.0.x
 
       - name: Install and check native toolchain
         run: |
@@ -136,6 +139,7 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          dotnet-version: 10.0.x
 
       - name: Pack
         run: dotnet pack src/LockFob -c Release -o artifacts
@@ -170,6 +174,7 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          dotnet-version: 10.0.x
 
       - name: Install MAUI workload
         run: dotnet workload install maui-windows
@@ -206,6 +211,7 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          dotnet-version: 10.0.x
 
       # Native AOT needs a native toolchain (see aot-smoke); BlazorWasm uses the runner's Chrome.
       - name: Install and check native toolchain
@@ -248,6 +254,7 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          dotnet-version: 10.0.x
 
       # The runner's default Xcode can be older than the MAUI Mac Catalyst workload requires
       # ("requires Xcode 27.2"); select the newest Xcode installed on the image.
