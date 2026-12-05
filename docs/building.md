@@ -1,5 +1,9 @@
 # Building, signing and packing
 
+Building requires the .NET 11 SDK, pinned in `global.json` (any 11.0 feature band), which builds all three target
+frameworks of the library (`net11.0`, `net10.0`, `netstandard2.0`). The tests, test hosts and tools that target
+`net10.0` also need the .NET 10 runtime.
+
 ## Strong naming
 
 Assemblies are strong-named with the LockFob release key (public key token `305c608f6303f46f`). Only its public half
@@ -36,7 +40,7 @@ pwsh build/verify-package.ps1 -Artifacts artifacts [-ExpectedPublicKeyToken <tok
 ```
 
 `verify-package.ps1` checks the nuspec (license `Apache-2.0`, copyright, README, repository, dependency groups: none
-for `net10.0`, only `System.Threading.Tasks.Extensions` and `Microsoft.Bcl.TimeProvider` for `netstandard2.0`), that
+for `net11.0` and `net10.0`, only `System.Threading.Tasks.Extensions` and `Microsoft.Bcl.TimeProvider` for `netstandard2.0`), that
 both `LockFob.dll` files are strong-named, and that neither contains `TestHooks.Hit` call sites or the
 `TestHooks.Handler` field (the hooks are compiled out of the shipped build). Package validation
 (`EnablePackageValidation`) runs during `dotnet pack`.
@@ -91,7 +95,7 @@ public-signed build (the private strong-name key never reaches CI) and never sig
 
 The documentation site is built with [docfx](https://dotnet.github.io/docfx/), pinned as a local tool in
 `dotnet-tools.json`. `docs/docfx.json` generates the API reference from the XML documentation of `src/LockFob`
-(the `net10.0` build; both target frameworks share one public API baseline) and combines it with `docs/index.md`,
+(the `net10.0` build; all target frameworks share one public API baseline) and combines it with `docs/index.md`,
 the articles in `docs/articles` and the existing documents (`docs/semantics.md`, `docs/testing.md`,
 `docs/building.md`, `docs/platform-results.md`, `CHANGELOG.md`, `benchmarks/README.md`). The site template adds only a
 stylesheet (`docs/lockfob`) to the docfx `modern` template.

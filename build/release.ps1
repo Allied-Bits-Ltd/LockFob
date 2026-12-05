@@ -79,7 +79,7 @@ foreach ($d in 'bin/Release', 'obj/Release') {
 Invoke-Checked 'The build' { dotnet build $project -c Release "-p:LockFobKeyFile=$KeyFile" -p:ContinuousIntegrationBuild=true -nologo }
 
 $dlls = @(Get-ChildItem (Join-Path $root 'src/LockFob/bin/Release') -Recurse -Filter 'LockFob.dll')
-if ($dlls.Count -ne 2) { throw "Expected LockFob.dll for 2 target frameworks, found $($dlls.Count)." }
+if ($dlls.Count -ne 3) { throw "Expected LockFob.dll for 3 target frameworks (net11.0, net10.0, netstandard2.0), found $($dlls.Count)." }
 foreach ($dll in $dlls) {
     $r = & $sn.FullName -q -vf $dll.FullName 2>&1
     if ($LASTEXITCODE -ne 0) { throw "$($dll.Directory.Name)/LockFob.dll has no valid full strong-name signature: $r" }

@@ -31,7 +31,7 @@ completes synchronously.
 
 ### Value tasks and allocation
 
-On .NET (the `net10.0` build), a request that has to wait is backed by a reusable waiter, not a `Task`: each lock
+On .NET (the `net10.0` and `net11.0` builds), a request that has to wait is backed by a reusable waiter, not a `Task`: each lock
 keeps up to 16 idle waiters per waiter type and reuses them, so contended waits allocate nothing in steady state.
 (The `netstandard2.0` build completes a `TaskCompletionSource` per wait, as before.) A waiter is reused only after the
 awaiting code has read its result and the lock has finished with it. A wait with a timeout allocates its timer and

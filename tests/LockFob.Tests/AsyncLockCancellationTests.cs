@@ -427,7 +427,9 @@ public class AsyncLockCancellationTests
         // The caller gives up waiting, but the wait itself is still queued: it gets the lock on release
         // and nobody ever disposes that releaser. This is why native timeouts/cancellation exist.
         var abandoned = l.LockAsync().Observe();
+#pragma warning disable CA2027 // The test demonstrates exactly this anti-pattern: racing the wait against a delay.
         var winner = await Task.WhenAny(abandoned, Task.Delay(10));
+#pragma warning restore CA2027
         Assert.NotSame(abandoned, winner);
 
         holder.Dispose();
