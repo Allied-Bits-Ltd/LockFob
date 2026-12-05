@@ -6,11 +6,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-### 1.1.0 (not yet released)
+## [1.1.0] - 2026-12-06
 
-#### Changed
+### Added
 
-- On .NET (`net10.0`), waits that have to queue reuse pooled waiters (`IValueTaskSource`) instead of allocating a
+- A `net11.0` assembly: the package now targets `net11.0`, `net10.0` and `netstandard2.0`. The `net11.0` build has no
+  dependencies and is trimmable and Native AOT-compatible, like the `net10.0` one. The unit tests run on both.
+
+### Changed
+
+- On .NET (`net10.0` and `net11.0`), waits that have to queue reuse pooled waiters (`IValueTaskSource`) instead of allocating a
   `TaskCompletionSource` and its `Task` each time: a contended acquisition allocated about 168 bytes, now none in
   steady state. Each lock keeps up to 16 idle waiters per waiter type. Waits with a timeout (their timer), blocking
   waits, and waits whose cancellation callback was still running are never reused. `netstandard2.0` is unchanged.

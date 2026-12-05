@@ -181,6 +181,7 @@ public class DocExamplesTests
     public async Task Semantics_AbandonedAcquisitionExample_Compiles()
     {
         // The documented snippet itself (with a free lock the acquisition wins the race).
+#pragma warning disable CA2027 // Compiles the documented anti-pattern (docs/semantics.md, "Abandoning an acquisition").
         async Task Example(AsyncLock mutex)
         {
             Task<AsyncLock.Releaser> pending = mutex.LockAsync().AsTask();
@@ -191,6 +192,7 @@ public class DocExamplesTests
 
             (await pending).Dispose();
         }
+#pragma warning restore CA2027
 
         var free = new AsyncLock();
         await Example(free);

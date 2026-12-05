@@ -43,7 +43,9 @@ try {
     if ($m.repository.url -ne 'https://github.com/Allied-Bits-Ltd/LockFob' -or $m.repository.type -ne 'git') { $failures.Add('repository info wrong') }
     $groups = @{}
     foreach ($g in $m.dependencies.group) { $groups[$g.targetFramework] = @($g.dependency | Where-Object { $_ } | ForEach-Object { $_.id } | Sort-Object) }
-    if (-not $groups.ContainsKey('net10.0') -or $groups['net10.0'].Count -ne 0) { $failures.Add('net10.0 dependency group must exist and be empty') }
+    foreach ($tfm in 'net11.0', 'net10.0') {
+        if (-not $groups.ContainsKey($tfm) -or $groups[$tfm].Count -ne 0) { $failures.Add("$tfm dependency group must exist and be empty") }
+    }
     $expected = @('Microsoft.Bcl.TimeProvider', 'System.Threading.Tasks.Extensions')
     if (-not $groups.ContainsKey('.NETStandard2.0') -or (($groups['.NETStandard2.0'] -join ',') -ne ($expected -join ','))) { $failures.Add('netstandard2.0 dependencies must be exactly ' + ($expected -join ', ')) }
 
@@ -97,7 +99,7 @@ try {
             Write-Host "$tfm LockFob.dll: strong-named, no TestHooks call sites / Handler field"
         } finally { $pe.Dispose(); $stream.Dispose() }
     }
-    if ((($inspected | Sort-Object) -join ',') -ne 'net10.0,netstandard2.0') { $failures.Add('inspected assemblies must be exactly net10.0 and netstandard2.0, got: ' + ($inspected -join ',')) }
+    if ((($inspected | Sort-Object) -join ',') -ne 'net10.0,net11.0,netstandard2.0') { $failures.Add('inspected assemblies must be exactly net11.0, net10.0 and netstandard2.0, got: ' + ($inspected -join ',')) }
 } finally { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
 
 if ($failures.Count -gt 0) { $failures | ForEach-Object { Write-Error $_ -ErrorAction Continue }; exit 1 }

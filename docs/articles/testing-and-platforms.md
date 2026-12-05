@@ -2,20 +2,21 @@
 
 ## Target frameworks
 
-The package contains two builds with the same public API:
+The package contains three builds with the same public API:
 
 | Target | Used by | Dependencies |
 | --- | --- | --- |
-| `net10.0` | .NET 10 and later | None. Marked trimmable and Native AOT-compatible. |
+| `net11.0` | .NET 11 and later | None. Marked trimmable and Native AOT-compatible. |
+| `net10.0` | .NET 10 | None. Marked trimmable and Native AOT-compatible. |
 | `netstandard2.0` | Other platforms that implement .NET Standard 2.0, such as .NET Framework | `System.Threading.Tasks.Extensions`, `Microsoft.Bcl.TimeProvider` |
 
-Both builds are compiled from the same sources against one public API baseline (`PublicAPI.Shipped.txt`), so the
-[API Reference](xref:LockFob), which is generated from the `net10.0` build, applies to both.
+All builds are compiled from the same sources against one public API baseline (`PublicAPI.Shipped.txt`), so the
+[API Reference](xref:LockFob), which is generated from the `net10.0` build, applies to all of them.
 
 ## How the library is tested
 
 LockFob is tested in layers, each of which finds a different kind of problem: unit and regression tests (on
-`net10.0` and, on Windows, `net481`), hooked deterministic interleavings, model-based property tests, Coyote systematic
+`net11.0`, `net10.0` and, on Windows, `net481`), hooked deterministic interleavings, model-based property tests, Coyote systematic
 testing, a stress runner with a watchdog, a Native AOT smoke app, and host-application tests that run shared
 scenarios inside real console, Native AOT, worker, ASP.NET Core, Blazor WebAssembly, WinForms, WPF, classic ASP.NET
 and MAUI applications. None of these layers is a proof of correctness.

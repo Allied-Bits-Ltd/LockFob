@@ -5,7 +5,7 @@ description: LockFob is a small .NET library of asynchronous locks with FIFO fai
 # Welcome to LockFob!
 
 LockFob is a small .NET library of asynchronous locks: a mutual-exclusion lock, a per-key lock, a reader/writer lock
-with upgrade, and a lock with hierarchical reentrancy. It targets `net10.0` and `netstandard2.0` and is licensed under
+with upgrade, and a lock with hierarchical reentrancy. It targets `net11.0`, `net10.0` and `netstandard2.0` and is licensed under
 the Apache License 2.0.
 
 To get started, please visit the [Getting Started](articles/getting-started.md) page.
@@ -27,7 +27,7 @@ documentation says so rather than leaving it to be discovered.
 * Continuations never run inline on the thread that releases a lock.
 * Acquisitions return small `IDisposable` handles; releasing twice, or from another thread, is safe.
 * Upgradeable read mode with atomic upgrade, and write-to-read downgrade.
-* No dependencies on `net10.0`; trimming- and Native AOT-compatible there. On `netstandard2.0` the package depends on
+* No dependencies on `net11.0` and `net10.0`; trimming- and Native AOT-compatible there. On `netstandard2.0` the package depends on
   `System.Threading.Tasks.Extensions` and `Microsoft.Bcl.TimeProvider`.
 
 ## Downloads

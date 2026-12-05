@@ -25,8 +25,9 @@ public static class UiScenarios
 
     /// <param name="startUiTimer">Starts a UI timer with the given interval that invokes the action on the UI thread
     /// on every tick; disposing the result stops it.</param>
+    /// <remarks>An explicit array: CsWinRT (WinUI hosts) rejects collection expressions typed as a read-only interface.</remarks>
     public static IReadOnlyList<IScenario> Create(Func<TimeSpan, Action, IDisposable> startUiTimer) =>
-        [
+        (IScenario[])[
             new Scenario(TimerKeepsTickingName, (env, ct) => TimerKeepsTickingAsync(env, startUiTimer, ct)),
             new Scenario(BackgroundReleaseResumesOnUiName, BackgroundReleaseResumesOnUiAsync),
             new Scenario(HoldAcrossUiAwaitsName, HoldAcrossUiAwaitsAsync),

@@ -8,9 +8,9 @@ LockFob is published as the `AlliedBits.LockFob` package. Add it to your project
 dotnet add package AlliedBits.LockFob
 ```
 
-The package contains builds for `net10.0` and `netstandard2.0`, so it can be used from .NET 10 and from any platform
+The package contains builds for `net11.0`, `net10.0` and `netstandard2.0`, so it can be used from .NET 10 and later and from any platform
 that implements .NET Standard 2.0, such as .NET Framework (the test suite runs the `netstandard2.0` build on .NET
-Framework 4.8.1; see [Testing and Platform Support](testing-and-platforms.md)). On `net10.0` it has no dependencies. On
+Framework 4.8.1; see [Testing and Platform Support](testing-and-platforms.md)). On `net11.0` and `net10.0` it has no dependencies. On
 `netstandard2.0` it depends on `System.Threading.Tasks.Extensions` (for `ValueTask<T>`) and
 `Microsoft.Bcl.TimeProvider` (for `TimeProvider`). All types are in the `LockFob` namespace.
 
