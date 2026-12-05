@@ -6,6 +6,8 @@
 
 [![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/Allied-Bits-Ltd/LockFob/ci.yml "GitHub Actions Workflow Status")](https://github.com/Allied-Bits-Ltd/LockFob/actions/workflows/ci.yml)
 
+[![NuGet](https://img.shields.io/nuget/v/AlliedBits.LockFob.svg)](https://www.nuget.org/packages/AlliedBits.LockFob) [![downloads](https://img.shields.io/nuget/dt/AlliedBits.LockFob)](https://www.nuget.org/packages/AlliedBits.LockFob)
+
 LockFob is a small .NET library of asynchronous locks: a mutual-exclusion lock, a per-key lock, a reader/writer
 lock with upgrade, and a lock with hierarchical reentrancy. It is published as the `AlliedBits.LockFob` package
 and is licensed under Apache-2.0.
