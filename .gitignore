@@ -13,3 +13,5 @@ build/*.snk
 !build/LockFob.public.snk
 /docs/_site/
 /docs/api/
+# Private, machine-specific agent notes (see CLAUDE.md).
+CLAUDE.local.md
