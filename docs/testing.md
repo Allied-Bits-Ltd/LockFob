@@ -242,6 +242,13 @@ Three host-application jobs (`hosts-windows`, `hosts-linux`, `hosts-macos`) run 
 (the hosted runner's Edge sandbox helper is not set up); the macOS job selects the newest Xcode on the image. Results
 of the first runs are in [platform-results.md](platform-results.md#host-application-tests).
 
+On macOS the browser launcher starts the browser in a process group of its own (through `/bin/sh` with job control)
+and kills that whole group when the run ends. Started directly, a headless Edge shared the test runner's process
+group, and killing it sometimes brought the test run down with it: the `hosts-macos` job hung until its 30-minute
+limit in 3 of 12 runs, without logs. Diagnosed on 2026-12-05 with a temporary watchdog wrapper on CI (12 runs: every
+failure happened while the self-test that kills a browser was running); with the browser in its own group, 12 of 12
+further runs passed.
+
 CI has no access to the private strong-name key or to any code-signing certificate and references no secrets: its
 builds public-sign with the committed public key (see [building.md](building.md#strong-naming)). Packages from CI are for checking the packaging pipeline only;
 release packages are built and signed by the owner (see [building.md](building.md)). CI never publishes.
