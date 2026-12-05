@@ -30,12 +30,12 @@ public class AsyncLockInterleavingTests
         using var cts = new CancellationTokenSource();
         int abortsBefore = AsyncLock.AbortCount;
 
-        Task<AsyncLock.Releaser> waiter;
+        Observed<AsyncLock.Releaser> waiter;
         using (var hook = HookScope.On(HookPoint.AfterEnqueue, _ => true, cts.Cancel))
         {
             // Enqueued, then canceled before the token is registered: registering runs the callback
             // synchronously, which aborts the waiter; arming then finds it dequeued and disarms.
-            waiter = l.LockAsync(cts.Token).AsTask();
+            waiter = l.LockAsync(cts.Token).Observe();
             Assert.True(hook.Fired);
         }
 
@@ -60,12 +60,12 @@ public class AsyncLockInterleavingTests
         using var cts = new CancellationTokenSource();
         int abortsBefore = AsyncLock.AbortCount;
 
-        Task<AsyncLock.Releaser> waiter;
+        Observed<AsyncLock.Releaser> waiter;
         using (var hook = HookScope.On(HookPoint.AfterEnqueue, _ => true, holder.Dispose))
         {
             // Enqueued, then granted (unarmed, so the releaser does not disarm) before the token is
             // registered: the arming thread registers, finds the waiter dequeued and must disarm itself.
-            waiter = l.LockAsync(cts.Token).AsTask();
+            waiter = l.LockAsync(cts.Token).Observe();
             Assert.True(hook.Fired);
         }
 
@@ -90,7 +90,7 @@ public class AsyncLockInterleavingTests
         var holder = await l.LockAsync();
         using var cts = new CancellationTokenSource();
 
-        var waiter = l.LockAsync(cts.Token).AsTask();
+        var waiter = l.LockAsync(cts.Token).Observe();
         Assert.False(waiter.IsCompleted);
         Assert.Equal(1, l.QueuedCount);
         int abortsBefore = AsyncLock.AbortCount;

@@ -26,8 +26,8 @@ public class UpgradeInterleavingTests
         var r = await l.ReadLockAsync();
         using var cts = new CancellationTokenSource();
 
-        var upgrade = u.UpgradeAsync(cts.Token).AsTask();
-        var lateReader = l.ReadLockAsync().AsTask();
+        var upgrade = u.UpgradeAsync(cts.Token).Observe();
+        var lateReader = l.ReadLockAsync().Observe();
         Assert.False(upgrade.IsCompleted);
 
         bool writeHeldAtHook = false;
@@ -70,8 +70,8 @@ public class UpgradeInterleavingTests
         var r = await l.ReadLockAsync();
         using var cts = new CancellationTokenSource();
 
-        var upgrade = u.UpgradeAsync(cts.Token).AsTask();
-        var lateReader = l.ReadLockAsync().AsTask();
+        var upgrade = u.UpgradeAsync(cts.Token).Observe();
+        var lateReader = l.ReadLockAsync().Observe();
 
         bool lateReaderGrantedAtHook = false;
         using (var hook = HookScope.On(
@@ -108,8 +108,8 @@ public class UpgradeInterleavingTests
         var u = await l.UpgradeableReadLockAsync();
         var r = await l.ReadLockAsync();
 
-        var upgrade = u.UpgradeAsync().AsTask();
-        var queuedWriter = l.WriteLockAsync().AsTask();
+        var upgrade = u.UpgradeAsync().Observe();
+        var queuedWriter = l.WriteLockAsync().Observe();
 
         using (var hook = HookScope.On(HookPoint.BeforeComplete, IsWaiterOf(upgrade), u.Dispose))
         {
@@ -146,8 +146,8 @@ public class UpgradeInterleavingTests
         var r = await l.ReadLockAsync();
         using var cts = new CancellationTokenSource();
 
-        var upgrade = timeout ? u.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask() : u.UpgradeAsync(cts.Token).AsTask();
-        var u2 = l.UpgradeableReadLockAsync().AsTask();
+        var upgrade = timeout ? u.UpgradeAsync(TimeSpan.FromSeconds(1)).Observe() : u.UpgradeAsync(cts.Token).Observe();
+        var u2 = l.UpgradeableReadLockAsync().Observe();
         Assert.Equal(1, l.QueuedCount);
 
         int abortHits = 0;
@@ -208,8 +208,8 @@ public class UpgradeInterleavingTests
         var r = await l.ReadLockAsync();
         using var cts = new CancellationTokenSource();
 
-        var upgrade = timeout ? u.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask() : u.UpgradeAsync(cts.Token).AsTask();
-        var queuedWriter = l.WriteLockAsync().AsTask();
+        var upgrade = timeout ? u.UpgradeAsync(TimeSpan.FromSeconds(1)).Observe() : u.UpgradeAsync(cts.Token).Observe();
+        var queuedWriter = l.WriteLockAsync().Observe();
 
         int abortHits = 0;
         using (var hook = HookScope.On(
@@ -246,6 +246,6 @@ public class UpgradeInterleavingTests
         Assert.Equal(0, l.QueuedCount);
     }
 
-    private static Func<object?, bool> IsWaiterOf<T>(Task<T> task) =>
-        subject => subject is TaskCompletionSource<T> tcs && ReferenceEquals(tcs.Task, task);
+    private static Func<object?, bool> IsWaiterOf<T>(Observed<T> task) =>
+        subject => ReferenceEquals(subject, task.Source);
 }

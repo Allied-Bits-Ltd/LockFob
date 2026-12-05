@@ -374,7 +374,8 @@ public sealed class AsyncKeyedLock<TKey>
                     if (timeout != TimeSpan.Zero)
                     {
                         entry.RefCount++;
-                        waiter = new KeyedWaiter(this, entry) { ThrowOnTimeout = throwOnTimeout };
+                        waiter = RentWaiter(entry);
+                        waiter.ThrowOnTimeout = throwOnTimeout;
                         entry.State.Queue.Enqueue(waiter);
                     }
 
@@ -403,7 +404,7 @@ public sealed class AsyncKeyedLock<TKey>
             Arm(waiter, timeout, cancellationToken);
         }
 
-        return new ValueTask<Releaser>(waiter.Task);
+        return waiter.ValueTask;
     }
 
     /// <summary>
@@ -441,6 +442,7 @@ public sealed class AsyncKeyedLock<TKey>
             if (!removed)
             {
                 // If it was granted, nobody will ever see the releaser: release it once it is delivered.
+                waiter.Poison();
                 _ = waiter.Task.ContinueWith(
                     static t => t.Result.Dispose(),
                     CancellationToken.None,
@@ -500,6 +502,8 @@ public sealed class AsyncKeyedLock<TKey>
         {
             WaitArming.Disarm(granted, fromCancellationCallback: false);
         }
+
+        granted.CompleterDone();
     }
 
     /// <summary>
@@ -625,6 +629,29 @@ public sealed class AsyncKeyedLock<TKey>
         }
     }
 
+#if NET
+    // Idle waiters for reuse, shared by all keys of this lock; created by the first wait that has to queue.
+    private WaiterPool<KeyedWaiter, Releaser>? _pool;
+#endif
+
+    /// <summary>A pooled waiter (.NET) or a new one, for a wait on <paramref name="entry"/>.</summary>
+    private KeyedWaiter RentWaiter(Entry entry)
+    {
+#if NET
+        var pool = _pool ??= new WaiterPool<KeyedWaiter, Releaser>();
+        var waiter = pool.TryRent();
+        if (waiter is not null)
+        {
+            waiter.Entry = entry;
+            return waiter;
+        }
+
+        return new KeyedWaiter(this, entry) { Pool = pool };
+#else
+        return new KeyedWaiter(this, entry);
+#endif
+    }
+
     private sealed class KeyedWaiter : Waiter<Releaser>
     {
         private readonly AsyncKeyedLock<TKey> _owner;
@@ -635,7 +662,11 @@ public sealed class AsyncKeyedLock<TKey>
             Entry = entry;
         }
 
-        internal Entry Entry { get; }
+        /// <summary>The entry of the key this wait is for (per use; cleared when the waiter is pooled).</summary>
+        internal Entry Entry { get; set; }
+
+        // An idle waiter must not keep the entry, and through it the key, reachable.
+        protected override void ResetForReuse() => Entry = null!;
 
         // Keep in sync with AsyncLock.LockWaiter.Abort (plus the exit of the waiter's entry reference).
         internal override void Abort(AbortReason reason, bool fromCancellationCallback)
@@ -686,6 +717,8 @@ public sealed class AsyncKeyedLock<TKey>
             {
                 WaitArming.Disarm(this, fromCancellationCallback);
             }
+
+            CompleterDone();
         }
     }
 }

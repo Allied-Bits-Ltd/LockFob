@@ -32,7 +32,7 @@ public class AsyncReaderWriterLockUpgradeTests
         Assert.False(l.TryUpgradeableReadLock(out var none));
         Assert.False(none.IsAcquired);
         Assert.False(l.TryWriteLock(out _));
-        var u2 = l.UpgradeableReadLockAsync().AsTask();
+        var u2 = l.UpgradeableReadLockAsync().Observe();
         Assert.False(await TestUtil.CompletesWithin(u2, s_short));
         Assert.Equal(1, l.QueuedCount);
 
@@ -73,7 +73,7 @@ public class AsyncReaderWriterLockUpgradeTests
         });
         Assert.True(await TestUtil.BecomesTrueWithin(() => l.QueuedCount == 1, TimeSpan.FromSeconds(30)));
 
-        var upgrade = u.UpgradeAsync().AsTask();
+        var upgrade = u.UpgradeAsync().Observe();
         Assert.False(await TestUtil.CompletesWithin(upgrade, s_short));
 
         // While pending, the U holder keeps its read access.
@@ -113,7 +113,7 @@ public class AsyncReaderWriterLockUpgradeTests
     {
         var l = new AsyncReaderWriterLock();
         var u = await l.UpgradeableReadLockAsync();
-        var queuedWriter = l.WriteLockAsync().AsTask();
+        var queuedWriter = l.WriteLockAsync().Observe();
 
         // The U holder is the only reader: the upgrade completes synchronously, ahead of the queued writer.
         var upgrade = u.UpgradeAsync();
@@ -138,15 +138,15 @@ public class AsyncReaderWriterLockUpgradeTests
         var l = new AsyncReaderWriterLock();
         var u = await l.UpgradeableReadLockAsync();
         var r1 = await l.ReadLockAsync();
-        var queuedWriter = l.WriteLockAsync().AsTask();
+        var queuedWriter = l.WriteLockAsync().Observe();
 
-        var upgrade = u.UpgradeAsync().AsTask();
+        var upgrade = u.UpgradeAsync().Observe();
         Assert.False(upgrade.IsCompleted);
 
         // New requests queue even if they would be compatible with the holders.
         Assert.False(l.TryReadLock(out _));
-        var lateReader = l.ReadLockAsync().AsTask();
-        var lateU = l.UpgradeableReadLockAsync().AsTask();
+        var lateReader = l.ReadLockAsync().Observe();
+        var lateU = l.UpgradeableReadLockAsync().Observe();
         Assert.Equal(3, l.QueuedCount);
 
         // The pending upgrade ranks ahead of the queued writer.
@@ -179,7 +179,7 @@ public class AsyncReaderWriterLockUpgradeTests
         var l = new AsyncReaderWriterLock();
         var u = await l.UpgradeableReadLockAsync();
         var r1 = await l.ReadLockAsync();
-        var upgrade = u.UpgradeAsync().AsTask();
+        var upgrade = u.UpgradeAsync().Observe();
         Assert.Equal(0, l.QueuedCount);
 
         // No one is queued and a reader would be compatible with the holders, but the pending upgrade blocks it.
@@ -213,7 +213,7 @@ public class AsyncReaderWriterLockUpgradeTests
 
         // Readers may join again while back in U.
         var r = await l.ReadLockAsync();
-        var w2Task = u.UpgradeAsync().AsTask();
+        var w2Task = u.UpgradeAsync().Observe();
         Assert.False(w2Task.IsCompleted);
         r.Dispose();
         var w2 = await w2Task;
@@ -237,10 +237,10 @@ public class AsyncReaderWriterLockUpgradeTests
         var u = await l.UpgradeableReadLockAsync();
         var r = await l.ReadLockAsync();
 
-        var pending = u.UpgradeAsync().AsTask();
-        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync().AsTask(); });
-        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask(); });
-        Assert.Throws<InvalidOperationException>(() => { _ = u.TryUpgradeAsync(TimeSpan.Zero).AsTask(); });
+        var pending = u.UpgradeAsync().Observe();
+        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync().Observe(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync(TimeSpan.FromSeconds(1)).Observe(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = u.TryUpgradeAsync(TimeSpan.Zero).Observe(); });
         Assert.Throws<InvalidOperationException>(() => u.TryUpgrade(out _));
         Assert.False(pending.IsCompleted);
 
@@ -248,7 +248,7 @@ public class AsyncReaderWriterLockUpgradeTests
         var w = await pending;
 
         // Also while granted.
-        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync().AsTask(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync().Observe(); });
         Assert.Throws<InvalidOperationException>(() => u.TryUpgrade(out _));
         Assert.True(l.IsWriteHeld);
 
@@ -265,8 +265,8 @@ public class AsyncReaderWriterLockUpgradeTests
         var r1 = await l.ReadLockAsync();
         using var cts = new CancellationTokenSource();
 
-        var upgrade = u.UpgradeAsync(cts.Token).AsTask();
-        var lateReader = l.ReadLockAsync().AsTask();
+        var upgrade = u.UpgradeAsync(cts.Token).Observe();
+        var lateReader = l.ReadLockAsync().Observe();
         Assert.False(lateReader.IsCompleted);
 
         cts.Cancel();
@@ -279,10 +279,10 @@ public class AsyncReaderWriterLockUpgradeTests
         Assert.Equal(3, l.CurrentReadCount);
 
         // Timeout: throwing and Try variants.
-        var timedOut = u.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask();
+        var timedOut = u.UpgradeAsync(TimeSpan.FromSeconds(1)).Observe();
         time.Advance(TimeSpan.FromSeconds(1));
         await Assert.ThrowsAsync<TimeoutException>(() => timedOut);
-        var tryTimedOut = u.TryUpgradeAsync(TimeSpan.FromSeconds(1)).AsTask();
+        var tryTimedOut = u.TryUpgradeAsync(TimeSpan.FromSeconds(1)).Observe();
         time.Advance(TimeSpan.FromSeconds(1));
         Assert.False((await tryTimedOut).IsAcquired);
         Assert.True(l.IsUpgradeableReadHeld);
@@ -302,9 +302,9 @@ public class AsyncReaderWriterLockUpgradeTests
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await u.UpgradeAsync(cancelled.Token));
-        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = u.UpgradeAsync(TimeSpan.FromMilliseconds(-2), cancelled.Token).AsTask(); });
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = u.UpgradeAsync(TimeSpan.FromMilliseconds(-2), cancelled.Token).Observe(); });
         Assert.Equal("timeout", ex.ParamName);
-        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = u.TryUpgradeAsync(TimeSpan.MaxValue).AsTask(); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = u.TryUpgradeAsync(TimeSpan.MaxValue).Observe(); });
         Assert.False(l.IsWriteHeld);
 
         // A later upgrade still works.
@@ -320,9 +320,9 @@ public class AsyncReaderWriterLockUpgradeTests
         var l = new AsyncReaderWriterLock();
         var u = await l.UpgradeableReadLockAsync();
         var r = await l.ReadLockAsync();
-        var queuedWriter = l.WriteLockAsync().AsTask();
+        var queuedWriter = l.WriteLockAsync().Observe();
 
-        var upgrade = u.UpgradeAsync(TimeSpan.FromSeconds(30)).AsTask();
+        var upgrade = u.UpgradeAsync(TimeSpan.FromSeconds(30)).Observe();
         u.Dispose();
         await Assert.ThrowsAsync<ObjectDisposedException>(() => upgrade);
         Assert.False(l.IsUpgradeableReadHeld);
@@ -330,7 +330,7 @@ public class AsyncReaderWriterLockUpgradeTests
 
         // Disposing again is a no-op; upgrading through the stale releaser throws.
         u.Dispose();
-        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync().AsTask(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync().Observe(); });
 
         r.Dispose();
         Assert.Equal(TaskStatus.RanToCompletion, queuedWriter.Status);
@@ -344,7 +344,7 @@ public class AsyncReaderWriterLockUpgradeTests
         var l = new AsyncReaderWriterLock();
         var u = await l.UpgradeableReadLockAsync();
         var w = await u.UpgradeAsync();
-        var queuedReader = l.ReadLockAsync().AsTask();
+        var queuedReader = l.ReadLockAsync().Observe();
 
         u.Dispose();
         Assert.False(l.IsWriteHeld);
@@ -393,8 +393,8 @@ public class AsyncReaderWriterLockUpgradeTests
         // With an empty queue a reader joins the U holder immediately.
         Assert.True(l.TryReadLock(out var r0));
 
-        var u2 = l.UpgradeableReadLockAsync().AsTask();
-        var r1 = l.ReadLockAsync().AsTask();
+        var u2 = l.UpgradeableReadLockAsync().Observe();
+        var r1 = l.ReadLockAsync().Observe();
         Assert.False(await TestUtil.CompletesWithin(r1, s_short));
         Assert.False(l.TryReadLock(out _));
         Assert.Equal(2, l.QueuedCount);
@@ -419,8 +419,8 @@ public class AsyncReaderWriterLockUpgradeTests
         var l = new AsyncReaderWriterLock(time);
         var w = await l.WriteLockAsync();
 
-        var throwing = l.UpgradeableReadLockAsync(TimeSpan.FromSeconds(1)).AsTask();
-        var trying = l.TryUpgradeableReadLockAsync(TimeSpan.FromSeconds(2)).AsTask();
+        var throwing = l.UpgradeableReadLockAsync(TimeSpan.FromSeconds(1)).Observe();
+        var trying = l.TryUpgradeableReadLockAsync(TimeSpan.FromSeconds(2)).Observe();
         time.Advance(TimeSpan.FromSeconds(1));
         await Assert.ThrowsAsync<TimeoutException>(() => throwing);
         time.Advance(TimeSpan.FromSeconds(1));
@@ -432,12 +432,12 @@ public class AsyncReaderWriterLockUpgradeTests
         await Assert.ThrowsAsync<TimeoutException>(async () => await zero);
 
         using var cts = new CancellationTokenSource();
-        var cancelled = l.UpgradeableReadLockAsync(cts.Token).AsTask();
+        var cancelled = l.UpgradeableReadLockAsync(cts.Token).Observe();
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
         Assert.Equal(0, l.QueuedCount);
 
-        var granted = l.TryUpgradeableReadLockAsync(TimeSpan.FromSeconds(1)).AsTask();
+        var granted = l.TryUpgradeableReadLockAsync(TimeSpan.FromSeconds(1)).Observe();
         w.Dispose();
         var u = await granted;
         Assert.True(u.IsAcquired);
@@ -445,8 +445,8 @@ public class AsyncReaderWriterLockUpgradeTests
         Assert.True(l.IsUpgradeableReadHeld);
         u.Dispose();
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.UpgradeableReadLockAsync(TimeSpan.FromMilliseconds(-2)).AsTask(); });
-        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.TryUpgradeableReadLockAsync(TimeSpan.MinValue).AsTask(); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.UpgradeableReadLockAsync(TimeSpan.FromMilliseconds(-2)).Observe(); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = l.TryUpgradeableReadLockAsync(TimeSpan.MinValue).Observe(); });
     }
 
     [Fact]
@@ -459,15 +459,15 @@ public class AsyncReaderWriterLockUpgradeTests
 
         // While the upgrade is pending (its timer is being created) every new request queues, even a compatible
         // reader; withdrawing the failed upgrade must grant it.
-        Task<AsyncReaderWriterLock.ReadReleaser>? queuedReader = null;
+        Observed<AsyncReaderWriterLock.ReadReleaser>? queuedReader = null;
         int queuedAtThrow = -1;
         time.BeforeThrow = () =>
         {
-            queuedReader = l.ReadLockAsync().AsTask();
+            queuedReader = l.ReadLockAsync().Observe();
             queuedAtThrow = l.QueuedCount;
         };
 
-        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync(TimeSpan.FromSeconds(1)).Observe(); });
         Assert.True(l.IsUpgradeableReadHeld);
         Assert.Equal(1, queuedAtThrow);
         Assert.NotNull(queuedReader);
@@ -495,9 +495,9 @@ public class AsyncReaderWriterLockUpgradeTests
         AsyncReaderWriterLock.UpgradeableReadReleaser d = default;
         Assert.False(d.IsAcquired);
         d.Dispose();
-        Assert.Throws<InvalidOperationException>(() => { _ = d.UpgradeAsync().AsTask(); });
-        Assert.Throws<InvalidOperationException>(() => { _ = d.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask(); });
-        Assert.Throws<InvalidOperationException>(() => { _ = d.TryUpgradeAsync(TimeSpan.FromSeconds(1)).AsTask(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = d.UpgradeAsync().Observe(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = d.UpgradeAsync(TimeSpan.FromSeconds(1)).Observe(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = d.TryUpgradeAsync(TimeSpan.FromSeconds(1)).Observe(); });
         Assert.Throws<InvalidOperationException>(() => d.TryUpgrade(out _));
 
         // Stale releaser: released, and a new U holder exists; the stale one must not affect it.
@@ -505,13 +505,13 @@ public class AsyncReaderWriterLockUpgradeTests
         var copy = u1;
         u1.Dispose();
         var u2 = await l.UpgradeableReadLockAsync();
-        Assert.Throws<InvalidOperationException>(() => { _ = copy.UpgradeAsync().AsTask(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = copy.UpgradeAsync().Observe(); });
         Assert.Throws<InvalidOperationException>(() => copy.TryUpgrade(out _));
         copy.Dispose();
         Assert.True(l.IsUpgradeableReadHeld);
 
         // Validation precedes the stale check.
-        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = copy.UpgradeAsync(TimeSpan.FromMilliseconds(-2)).AsTask(); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = copy.UpgradeAsync(TimeSpan.FromMilliseconds(-2)).Observe(); });
 
         u2.Dispose();
         Assert.False(l.IsReadHeld);
@@ -526,7 +526,7 @@ public class AsyncReaderWriterLockUpgradeTests
         var ownRead = await l.ReadLockAsync();
 
         // The U holder also holds a plain read lock: the upgrade waits for that read to be released.
-        var upgrade = u.UpgradeAsync().AsTask();
+        var upgrade = u.UpgradeAsync().Observe();
         Assert.False(await TestUtil.CompletesWithin(upgrade, s_short));
 
         ownRead.Dispose();
@@ -582,7 +582,7 @@ public class AsyncReaderWriterLockUpgradeTests
         Assert.True(l.TryReadLock(out var r));
         time.BeforeThrow = u.Dispose;
 
-        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync(TimeSpan.FromSeconds(1)).AsTask(); });
+        Assert.Throws<InvalidOperationException>(() => { _ = u.UpgradeAsync(TimeSpan.FromSeconds(1)).Observe(); });
         Assert.False(l.IsUpgradeableReadHeld);
         r.Dispose();
         Assert.False(l.IsReadHeld);

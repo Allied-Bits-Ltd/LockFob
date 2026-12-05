@@ -22,8 +22,8 @@ public class ReentrantInterleavingTests
         var l = new ReentrantAsyncLock();
         var parent = await l.LockAsync();
         var first = await parent.LockNestedAsync();
-        var queued = parent.LockNestedAsync().AsTask();
-        var stranger = l.LockAsync().AsTask();
+        var queued = parent.LockNestedAsync().Observe();
+        var stranger = l.LockAsync().Observe();
         Assert.Equal(1, parent.QueuedCount);
 
         using (var hook = HookScope.On(HookPoint.BeforeComplete, IsWaiterOf(queued), parent.Dispose))
@@ -54,6 +54,6 @@ public class ReentrantInterleavingTests
         Assert.False(l.IsHeld);
     }
 
-    private static Func<object?, bool> IsWaiterOf<T>(Task<T> task) =>
-        subject => subject is TaskCompletionSource<T> tcs && ReferenceEquals(tcs.Task, task);
+    private static Func<object?, bool> IsWaiterOf<T>(Observed<T> task) =>
+        subject => ReferenceEquals(subject, task.Source);
 }

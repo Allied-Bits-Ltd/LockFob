@@ -113,18 +113,18 @@ public class ResourceTests
         var refs = new List<WeakReference>();
 
         var mutex = new AsyncLock(time);
-        Storm((t, ct) => mutex.LockAsync(t, ct).AsTask(), refs, shared.Token);
+        Storm((t, ct) => mutex.LockAsync(t, ct).Observe(), refs, shared.Token);
 
         var keyed = new AsyncKeyedLock<string>(null, time);
-        Storm((t, ct) => keyed.LockAsync("k", t, ct).AsTask(), refs, shared.Token);
+        Storm((t, ct) => keyed.LockAsync("k", t, ct).Observe(), refs, shared.Token);
         Assert.Equal(0, keyed.Count);
 
         var rw = new AsyncReaderWriterLock(time);
-        Storm((t, ct) => rw.WriteLockAsync(t, ct).AsTask(), refs, shared.Token);
-        Storm((t, ct) => rw.UpgradeableReadLockAsync(t, ct).AsTask(), refs, shared.Token);
+        Storm((t, ct) => rw.WriteLockAsync(t, ct).Observe(), refs, shared.Token);
+        Storm((t, ct) => rw.UpgradeableReadLockAsync(t, ct).Observe(), refs, shared.Token);
 
         var reentrant = new ReentrantAsyncLock(time);
-        Storm((t, ct) => reentrant.LockAsync(t, ct).AsTask(), refs, shared.Token);
+        Storm((t, ct) => reentrant.LockAsync(t, ct).Observe(), refs, shared.Token);
 
         Assert.True(time.TimersCreated > 0);
         Assert.Equal(time.TimersCreated, time.TimersDisposed);
@@ -203,7 +203,8 @@ public class ResourceTests
         {
             for (int i = 0; i < count; i++)
             {
-                refs[i] = new WeakReference(l.LockAsync(cts.Token).AsTask());
+                // The waiter itself (not a task made from it): cancelled and never read, it must not stay reachable.
+                refs[i] = new WeakReference(ObservedExtensions.SourceOf(l.LockAsync(cts.Token)));
             }
 
             Assert.Equal(count, l.QueuedCount);
@@ -268,8 +269,8 @@ public class ResourceTests
 
         using (var cts = new CancellationTokenSource())
         {
-            var cancelled = l.LockAsync(key, TimeSpan.FromHours(1), cts.Token).AsTask();
-            var granted = l.LockAsync(key, TimeSpan.FromHours(1)).AsTask();
+            var cancelled = l.LockAsync(key, TimeSpan.FromHours(1), cts.Token).Observe();
+            var granted = l.LockAsync(key, TimeSpan.FromHours(1)).Observe();
             cts.Cancel();
             Assert.Equal(TaskStatus.Canceled, cancelled.Status);
 
@@ -288,7 +289,7 @@ public class ResourceTests
     /// synchronously on this thread. Records a weak reference to every waiter task.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Storm<T>(Func<TimeSpan, CancellationToken, Task<T>> acquire, List<WeakReference> refs, CancellationToken shared)
+    private static void Storm<T>(Func<TimeSpan, CancellationToken, Observed<T>> acquire, List<WeakReference> refs, CancellationToken shared)
         where T : IDisposable
     {
         for (int round = 0; round < 50; round++)
@@ -296,8 +297,8 @@ public class ResourceTests
             var holder = acquire(Timeout.InfiniteTimeSpan, CancellationToken.None);
             Assert.Equal(TaskStatus.RanToCompletion, holder.Status);
 
-            var granted = new List<Task<T>>();
-            var cancelled = new List<(Task<T> Task, CancellationTokenSource Source)>();
+            var granted = new List<Observed<T>>();
+            var cancelled = new List<(Observed<T> Task, CancellationTokenSource Source)>();
             for (int i = 0; i < 8; i++)
             {
                 if (i % 2 == 0)

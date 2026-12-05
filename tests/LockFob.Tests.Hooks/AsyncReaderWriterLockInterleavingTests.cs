@@ -24,7 +24,7 @@ public class AsyncReaderWriterLockInterleavingTests
         var w = await l.WriteLockAsync();
         using var cts = new CancellationTokenSource();
 
-        var reader = l.ReadLockAsync(cts.Token).AsTask();
+        var reader = l.ReadLockAsync(cts.Token).Observe();
         Assert.False(reader.IsCompleted);
         Assert.Equal(1, l.QueuedCount);
 
@@ -60,10 +60,10 @@ public class AsyncReaderWriterLockInterleavingTests
         using var cts2 = new CancellationTokenSource();
         using var cts3 = new CancellationTokenSource();
 
-        var r1 = l.ReadLockAsync(cts1.Token).AsTask();
-        var r2 = l.ReadLockAsync(cts2.Token).AsTask();
-        var r3 = l.ReadLockAsync(cts3.Token).AsTask();
-        var w2 = l.WriteLockAsync().AsTask();
+        var r1 = l.ReadLockAsync(cts1.Token).Observe();
+        var r2 = l.ReadLockAsync(cts2.Token).Observe();
+        var r3 = l.ReadLockAsync(cts3.Token).Observe();
+        var w2 = l.WriteLockAsync().Observe();
         Assert.Equal(4, l.QueuedCount);
 
         bool r3CompletedAtHook = true;
@@ -118,11 +118,11 @@ public class AsyncReaderWriterLockInterleavingTests
         var r1 = await l.ReadLockAsync();
         using var cts = new CancellationTokenSource();
 
-        var writer = l.WriteLockAsync(cts.Token).AsTask();
-        var r2 = l.ReadLockAsync().AsTask();
-        var r3 = l.ReadLockAsync().AsTask();
-        var w2 = l.WriteLockAsync().AsTask();
-        var r4 = l.ReadLockAsync().AsTask();
+        var writer = l.WriteLockAsync(cts.Token).Observe();
+        var r2 = l.ReadLockAsync().Observe();
+        var r3 = l.ReadLockAsync().Observe();
+        var w2 = l.WriteLockAsync().Observe();
+        var r4 = l.ReadLockAsync().Observe();
         Assert.Equal(5, l.QueuedCount);
 
         int readCountAtHook = -1;
@@ -176,18 +176,18 @@ public class AsyncReaderWriterLockInterleavingTests
         var l = new AsyncReaderWriterLock(new ThrowingTimeProvider());
         var r1 = await l.ReadLockAsync();
 
-        Task<AsyncReaderWriterLock.ReadReleaser>? reader = null;
+        Observed<AsyncReaderWriterLock.ReadReleaser>? reader = null;
         using (var hook = HookScope.On(
             HookPoint.AfterEnqueue,
-            subject => subject is TaskCompletionSource<AsyncReaderWriterLock.WriteReleaser>,
+            subject => subject is System.Threading.Tasks.Sources.IValueTaskSource<AsyncReaderWriterLock.WriteReleaser>,
             () =>
             {
                 // A reader (unarmed: no token, no timeout, so no timer) queues behind the enqueued writer
                 // before the writer's timer is created.
-                reader = l.ReadLockAsync().AsTask();
+                reader = l.ReadLockAsync().Observe();
             }))
         {
-            Assert.Throws<InvalidOperationException>(() => { _ = l.WriteLockAsync(TimeSpan.FromSeconds(1)).AsTask(); });
+            Assert.Throws<InvalidOperationException>(() => { _ = l.WriteLockAsync(TimeSpan.FromSeconds(1)).Observe(); });
             Assert.True(hook.Fired);
         }
 
@@ -216,8 +216,8 @@ public class AsyncReaderWriterLockInterleavingTests
         var w = await l.WriteLockAsync();
         using var cts = new CancellationTokenSource();
 
-        var reader = l.ReadLockAsync(cts.Token).AsTask();
-        var w2 = l.WriteLockAsync().AsTask();
+        var reader = l.ReadLockAsync(cts.Token).Observe();
+        var w2 = l.WriteLockAsync().Observe();
 
         AsyncReaderWriterLock.ReadReleaser downgraded;
         using (var hook = HookScope.On(HookPoint.BeforeComplete, IsWaiterOf(reader), cts.Cancel))
@@ -242,8 +242,8 @@ public class AsyncReaderWriterLockInterleavingTests
         Assert.Equal(0, l.QueuedCount);
     }
 
-    private static Func<object?, bool> IsWaiterOf<T>(Task<T> task) =>
-        subject => subject is TaskCompletionSource<T> tcs && ReferenceEquals(tcs.Task, task);
+    private static Func<object?, bool> IsWaiterOf<T>(Observed<T> task) =>
+        subject => ReferenceEquals(subject, task.Source);
 
     /// <summary>A time provider whose <c>CreateTimer</c> always throws.</summary>
     private sealed class ThrowingTimeProvider : TimeProvider

@@ -44,6 +44,11 @@ public sealed class AsyncLock
     private readonly MutexState<Releaser> _state = new();
     private readonly TimeProvider _timeProvider;
 
+#if NET
+    // Idle waiters for reuse (.NET only), created by the first wait that has to queue.
+    private WaiterPool<LockWaiter, Releaser>? _pool;
+#endif
+
     /// <summary>Creates a lock that uses <see cref="TimeProvider.System"/> for timeouts.</summary>
     public AsyncLock()
         : this(TimeProvider.System)
@@ -241,7 +246,8 @@ public sealed class AsyncLock
 
             if (timeout != TimeSpan.Zero)
             {
-                waiter = new LockWaiter(this) { ThrowOnTimeout = throwOnTimeout };
+                waiter = RentWaiterLocked();
+                waiter.ThrowOnTimeout = throwOnTimeout;
                 _state.Queue.Enqueue(waiter);
             }
         }
@@ -261,7 +267,7 @@ public sealed class AsyncLock
             Arm(waiter, timeout, cancellationToken);
         }
 
-        return new ValueTask<Releaser>(waiter.Task);
+        return waiter.ValueTask;
     }
 
     /// <summary>
@@ -288,6 +294,7 @@ public sealed class AsyncLock
             if (!removed)
             {
                 // If it was granted, nobody will ever see the releaser: release it once it is delivered.
+                waiter.Poison();
                 _ = waiter.Task.ContinueWith(
                     static t => t.Result.Dispose(),
                     CancellationToken.None,
@@ -325,6 +332,8 @@ public sealed class AsyncLock
         {
             WaitArming.Disarm(granted, fromCancellationCallback: false);
         }
+
+        granted.CompleterDone();
     }
 
     /// <summary>
@@ -357,6 +366,18 @@ public sealed class AsyncLock
         /// </summary>
         public void Dispose() => _owner?.Release(_token);
     }
+
+    /// <summary>A pooled waiter if one is idle, else a new one. Caller holds <c>_state.Sync</c>.</summary>
+    private LockWaiter RentWaiterLocked()
+    {
+#if NET
+        var pool = _pool ??= new WaiterPool<LockWaiter, Releaser>();
+        return pool.TryRent() ?? new LockWaiter(this) { Pool = pool };
+#else
+        return new LockWaiter(this);
+#endif
+    }
+
 
     private sealed class LockWaiter : Waiter<Releaser>
     {
@@ -407,6 +428,8 @@ public sealed class AsyncLock
             {
                 WaitArming.Disarm(this, fromCancellationCallback);
             }
+
+            CompleterDone();
         }
     }
 }
