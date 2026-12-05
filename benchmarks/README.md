@@ -12,6 +12,8 @@ dotnet run -c Release --project benchmarks/LockFob.Benchmarks -- --filter * --jo
 Omit `--job short` for the default (slower, tighter) job. Useful variants:
 
 - `--validate-only` runs only the validation pass and exits.
+- `LOCKFOB_BENCH_LIBS=LockFob` (environment variable; comma-separated name prefixes) times only the listed libraries,
+  for comparing versions of LockFob. Validation still covers every library.
 - `--filter "*MutexContention*"` runs one scenario family (standard BenchmarkDotNet filters).
 
 Results land in `BenchmarkDotNet.Artifacts/` (git-ignored). Numbers depend on hardware, OS and runtime; always

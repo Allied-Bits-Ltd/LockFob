@@ -48,6 +48,18 @@ internal readonly struct StateDump
         }
     }
 
+    /// <summary>Appends a mutex given as a holder token (0 = free) and a queue length; flags a free lock with waiters.</summary>
+    internal static void AppendMutex(StringBuilder sb, ulong holderToken, int queued, out bool grantable)
+    {
+        _ = sb.Append("holder=").Append(FormatToken(holderToken))
+            .Append(" queued=").Append(queued.ToString(CultureInfo.InvariantCulture));
+        grantable = holderToken == 0 && queued > 0;
+        if (grantable)
+        {
+            _ = sb.Append(" GRANTABLE-WAITER-NOT-GRANTED");
+        }
+    }
+
     /// <summary>Formats a holder token (<c>-</c> for 0 = none).</summary>
     internal static string FormatToken(ulong token) =>
         token == 0 ? "-" : "#" + token.ToString(CultureInfo.InvariantCulture);
