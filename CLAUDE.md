@@ -176,6 +176,7 @@ Notes:
   repository (`sign.ps1` calls them; it never handles passwords), package checks, local `release/v<version>` branch and
   `v<version>` tag. `build/publish.ps1` checks signatures, asks for confirmation and pushes with the API key stored by
   `nuget setapikey <key> -Source https://api.nuget.org/v3/index.json` (nuget.exe; the .NET CLI has no `setapikey`);
+  the script pushes with nuget.exe, because `dotnet nuget push` did not get a usable key from what nuget.exe stored;
   `build/publish.ps1 -CheckKey` checks the stored key without publishing (it re-pushes an already published version,
   which nuget.org answers with 409 for an accepted key and 403 for a rejected one). Both are the owner's to run; pushing the tag and branch needs the owner's OK.
 - The changelog entry gets its release date (`## [x.y.z] - YYYY-MM-DD`) before the release build.

@@ -16,6 +16,10 @@
   and its "Package Owner" is the account that owns the package (an organization, if the package belongs to one).
   A version that already exists on nuget.org is skipped and reported; nuget.org does not allow replacing it.
 
+  The push itself is done with nuget.exe (found on PATH, or set LOCKFOB_NUGET_EXE), the tool that stored the key:
+  `dotnet nuget push` did not get a usable key from what nuget.exe 7.0.1 stored (nuget.org answered 403 where
+  nuget.exe, with the same stored key, got 409 for an existing version), so the script does not use it to push.
+
 .PARAMETER CheckKey
   Only checks that nuget.org accepts the stored key for AlliedBits.LockFob, without publishing anything: pushes an
   already published version (from artifacts/release/<version>/, without symbols), which nuget.org answers with
@@ -27,6 +31,12 @@ $ErrorActionPreference = 'Stop'
 $source = 'https://api.nuget.org/v3/index.json'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $project = Join-Path $root 'src/LockFob/LockFob.csproj'
+
+# nuget.exe pushes (see the description: it reads the key it stored).
+$nuget = if ($env:LOCKFOB_NUGET_EXE) { $env:LOCKFOB_NUGET_EXE } else { (Get-Command nuget -ErrorAction SilentlyContinue)?.Source }
+if (-not $nuget -or -not (Test-Path $nuget)) {
+    throw 'nuget.exe not found: put it on PATH or set LOCKFOB_NUGET_EXE (https://www.nuget.org/downloads).'
+}
 
 # Explains a failed push from its output (a 403 is a rejected key, not a missing one).
 function Get-PushFailureMessage([string[]]$Log) {
@@ -54,7 +64,7 @@ if ($CheckKey) {
     }
     $probePackage = Join-Path $probe.FullName "AlliedBits.LockFob.$($probe.Name).nupkg"
     Write-Host "Checking the stored API key by pushing the already published $($probe.Name) (nothing is published)..."
-    $log = @(& dotnet nuget push $probePackage --source $source --skip-duplicate --no-symbols 2>&1 | ForEach-Object { "$_" })
+    $log = @(& $nuget push $probePackage -Source $source -SkipDuplicate -NoSymbols -NonInteractive 2>&1 | ForEach-Object { "$_" })
     $rc = $LASTEXITCODE
     if ($rc -eq 0 -and ($log -match 'already exists|Conflict')) {
         Write-Host 'The stored API key is accepted for AlliedBits.LockFob.'
@@ -86,7 +96,8 @@ if (-not $Yes) {
     if ($answer -ne 'y') { Write-Host 'Cancelled; nothing was published.'; exit 1 }
 }
 
-$log = & dotnet nuget push $nupkg --source $source --skip-duplicate 2>&1
+# nuget.exe pushes the .snupkg next to the .nupkg to the symbol server as well.
+$log = & $nuget push $nupkg -Source $source -SkipDuplicate -NonInteractive 2>&1
 $rc = $LASTEXITCODE
 $log | ForEach-Object { Write-Host $_ }
 if ($rc -ne 0) { throw (Get-PushFailureMessage @($log | ForEach-Object { "$_" })) }
