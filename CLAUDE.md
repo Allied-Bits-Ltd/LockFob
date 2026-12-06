@@ -89,6 +89,7 @@ pwsh docs/build.ps1 [-Serve]                                    # docfx site, wa
 pwsh build/build-site.ps1                                       # site packaged as artifacts/site/lockfob_site.zip
 pwsh build/release.ps1 [-NoSign] [-Dirty]                       # release package (owner runs the real one)
 pwsh build/publish.ps1                                          # push to nuget.org (owner only)
+pwsh build/push-release.ps1 [-DryRun]                           # push tag v<version> and release/v<version> (owner only)
 ```
 
 Notes:
@@ -178,7 +179,8 @@ Notes:
   `nuget setapikey <key> -Source https://api.nuget.org/v3/index.json` (nuget.exe; the .NET CLI has no `setapikey`);
   the script pushes with nuget.exe, because `dotnet nuget push` did not get a usable key from what nuget.exe stored;
   `build/publish.ps1 -CheckKey` checks the stored key without publishing (it re-pushes an already published version,
-  which nuget.org answers with 409 for an accepted key and 403 for a rejected one). Both are the owner's to run; pushing the tag and branch needs the owner's OK.
+  which nuget.org answers with 409 for an accepted key and 403 for a rejected one). `build/push-release.ps1` then
+  pushes the tag and the release branch (same commit, in origin/main's history, version published; never forced). Both are the owner's to run; pushing the tag and branch needs the owner's OK.
 - The changelog entry gets its release date (`## [x.y.z] - YYYY-MM-DD`) before the release build.
 
 ## graphify

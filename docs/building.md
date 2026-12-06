@@ -80,6 +80,23 @@ packages are signed. `-Stage Assemblies` and `-Stage Packages` run the halves se
 packs the `bin/` copies of `LockFob.dll`, so the signed assemblies are what ends up in the package. `-SelfTest` checks
 the command lookup, the retry loop and the package selection with stand-in commands, without a certificate.
 
+## Releasing
+
+A release takes three scripts, run in this order on the release machine (Windows, with the signing setup). Each
+takes the version from `src/LockFob/LockFob.csproj`; first give the version's changelog entry its date
+(`## [x.y.z] - YYYY-MM-DD`) and merge everything into `main`.
+
+```
+pwsh build/release.ps1         # signed build, package checks, local tag v<version> and branch release/v<version>
+pwsh build/publish.ps1         # push the package to nuget.org (asks first; -CheckKey tests the API key)
+pwsh build/push-release.ps1    # push the tag and the release branch to GitHub (asks first; -DryRun to preview)
+```
+
+`build/push-release.ps1` checks that the tag and the branch point at the same commit, that the commit is in
+`origin/main`'s history, and that the version is published on nuget.org (it asks before pushing one that is not), and
+skips a ref that GitHub already has at the same commit. It never force-pushes, and it refuses a ref that GitHub has at
+another commit. `-Version x.y.z` pushes the refs of another version.
+
 ## Native AOT smoke app
 
 `dotnet publish tests/LockFob.AotSmoke -c Release -r win-x64` must produce no trim/AOT warnings; running the
