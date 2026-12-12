@@ -16,6 +16,7 @@ public class ReentrantAsyncLockTests
 
     private int _inside;
     private int _maxInside;
+    private int _bodiesDone;
 
     [Fact]
     public async Task Root_Uncontended_Synchronous()
@@ -99,13 +100,14 @@ public class ReentrantAsyncLockTests
             EnterOracle();
             await Task.Yield();
             ExitOracle();
+            _ = Interlocked.Increment(ref _bodiesDone);
         })));
 
         Assert.True(await TestUtil.BecomesTrueWithin(() => scope.QueuedCount == 16, s_bound));
         Assert.False(all.IsCompleted);
         first.Dispose();
 
-        Assert.True(await TestUtil.CompletesWithin(all, s_bound));
+        await AssertChildrenCompleteAsync(all, l, 16);
         await all;
         Assert.Equal(1, Volatile.Read(ref _maxInside));
         Assert.True(scope.IsActive);
@@ -128,13 +130,14 @@ public class ReentrantAsyncLockTests
             EnterOracle();
             await Task.Yield();
             ExitOracle();
+            _ = Interlocked.Increment(ref _bodiesDone);
         })));
 
         Assert.True(await TestUtil.BecomesTrueWithin(() => scope.QueuedCount == 16, s_bound));
         Assert.False(all.IsCompleted);
         first.Dispose();
 
-        Assert.True(await TestUtil.CompletesWithin(all, s_bound));
+        await AssertChildrenCompleteAsync(all, l, 16);
         await all;
         Assert.Equal(1, Volatile.Read(ref _maxInside));
         Assert.False(stranger.IsCompleted);
@@ -372,6 +375,38 @@ public class ReentrantAsyncLockTests
     [Fact]
     public void Constructor_NullTimeProvider_Throws() =>
         Assert.Throws<ArgumentNullException>(() => new ReentrantAsyncLock(null!));
+
+    /// <summary>
+    /// Waits for the queued children of a fan-out test. If they are not done within <see cref="s_bound"/>, fails
+    /// with evidence instead of a bare <c>Assert.True</c>: the lock's state at the timeout (an idle node with queued
+    /// waiters is a lost wakeup), how many child bodies had finished, and whether the rest finish within a further
+    /// minute (slow, for example a starved thread pool) or not (stuck).
+    /// </summary>
+    private async Task AssertChildrenCompleteAsync(Task all, ReentrantAsyncLock l, int total)
+    {
+        if (await TestUtil.CompletesWithin(all, s_bound))
+        {
+            return;
+        }
+
+        var dump = l.Describe();
+        int doneAtTimeout = Volatile.Read(ref _bodiesDone);
+        var extra = System.Diagnostics.Stopwatch.StartNew();
+        bool finishedLater = await TestUtil.CompletesWithin(all, TimeSpan.FromMinutes(1));
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        Assert.Fail(string.Format(
+            inv,
+            "Children not done within {0} s: {1}/{2} bodies finished, grantable waiter at the timeout (lost wakeup): {3}; {4}.{5}{6}",
+            s_bound.TotalSeconds,
+            doneAtTimeout,
+            total,
+            dump.HasGrantableWaiter ? "YES" : "no",
+            finishedLater
+                ? string.Format(inv, "all finished {0:F1} s later (slow, not stuck)", extra.Elapsed.TotalSeconds)
+                : string.Format(inv, "still not done after a further {0:F0} s (stuck)", extra.Elapsed.TotalSeconds),
+            Environment.NewLine,
+            dump.Text));
+    }
 
     private void EnterOracle()
     {
