@@ -13,6 +13,7 @@ namespace LockFob.Tests;
 public class ReentrantAsyncLockTests
 {
     private static readonly TimeSpan s_bound = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan s_slowBound = TimeSpan.FromMinutes(2);
 
     private int _inside;
     private int _maxInside;
@@ -377,10 +378,16 @@ public class ReentrantAsyncLockTests
         Assert.Throws<ArgumentNullException>(() => new ReentrantAsyncLock(null!));
 
     /// <summary>
-    /// Waits for the queued children of a fan-out test. If they are not done within <see cref="s_bound"/>, fails
-    /// with evidence instead of a bare <c>Assert.True</c>: the lock's state at the timeout (an idle node with queued
-    /// waiters is a lost wakeup), how many child bodies had finished, and whether the rest finish within a further
-    /// minute (slow, for example a starved thread pool) or not (stuck).
+    /// Waits for the queued children of a fan-out test. Completion time is not what these tests check: a granted
+    /// child resumes through the thread pool, and on a loaded CI runner that continuation was seen to wait about
+    /// 10 s (it is queued to the releasing thread's local queue, which other workers only steal from when the
+    /// global queue is empty). So after <see cref="s_bound"/> this takes the lock's state and decides:
+    /// <list type="bullet">
+    /// <item>an idle node with queued waiters is a lost wakeup: fail at once (the snapshot is taken under the lock,
+    /// and a grant happens within one locked section, so that state is never a passing moment);</item>
+    /// <item>otherwise the children are only slow: wait up to <see cref="s_slowBound"/> more, pass if they finish
+    /// (noting the delay in the test output), fail as stuck if they do not.</item>
+    /// </list>
     /// </summary>
     private async Task AssertChildrenCompleteAsync(Task all, ReentrantAsyncLock l, int total)
     {
@@ -391,21 +398,31 @@ public class ReentrantAsyncLockTests
 
         var dump = l.Describe();
         int doneAtTimeout = Volatile.Read(ref _bodiesDone);
-        var extra = System.Diagnostics.Stopwatch.StartNew();
-        bool finishedLater = await TestUtil.CompletesWithin(all, TimeSpan.FromMinutes(1));
         var inv = System.Globalization.CultureInfo.InvariantCulture;
-        Assert.Fail(string.Format(
+        string Report(string verdict) => string.Format(
             inv,
             "Children not done within {0} s: {1}/{2} bodies finished, grantable waiter at the timeout (lost wakeup): {3}; {4}.{5}{6}",
             s_bound.TotalSeconds,
             doneAtTimeout,
             total,
             dump.HasGrantableWaiter ? "YES" : "no",
-            finishedLater
-                ? string.Format(inv, "all finished {0:F1} s later (slow, not stuck)", extra.Elapsed.TotalSeconds)
-                : string.Format(inv, "still not done after a further {0:F0} s (stuck)", extra.Elapsed.TotalSeconds),
+            verdict,
             Environment.NewLine,
-            dump.Text));
+            dump.Text);
+
+        if (dump.HasGrantableWaiter)
+        {
+            Assert.Fail(Report("a queued waiter was not granted"));
+        }
+
+        var extra = System.Diagnostics.Stopwatch.StartNew();
+        if (!await TestUtil.CompletesWithin(all, s_slowBound))
+        {
+            Assert.Fail(Report(string.Format(inv, "still not done after a further {0:F0} s (stuck)", extra.Elapsed.TotalSeconds)));
+        }
+
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            Report(string.Format(inv, "all finished {0:F1} s later (slow, not stuck; passing)", extra.Elapsed.TotalSeconds)));
     }
 
     private void EnterOracle()
