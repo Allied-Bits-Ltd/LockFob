@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- The package has an icon (the LockFob logo), and the README's logo is linked by full URL, so it shows on nuget.org
+  (which displays the packed README without the repository's files). `build/verify-package.ps1` now rejects a packed
+  README with relative links or images, and a package without the icon.
+
 ## [1.1.0] - 2026-12-06
 
 ### Added
