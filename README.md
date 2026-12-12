@@ -1,4 +1,4 @@
-![LockFob](docs/LockFob.svg "LockFob")
+![LockFob](https://raw.githubusercontent.com/Allied-Bits-Ltd/LockFob/main/LockFob.png "LockFob")
 
 # LockFob
 

@@ -40,6 +40,21 @@ try {
     if ($m.license.InnerText -ne 'Apache-2.0') { $failures.Add("license expression is '$($m.license.InnerText)'") }
     if ($m.copyright -ne 'Copyright (c) Allied Bits Ltd.') { $failures.Add("copyright is '$($m.copyright)'") }
     if ($m.readme -ne 'README.md') { $failures.Add('readme missing') }
+    # nuget.org shows the packed README on its own, without the repository: every image and link must be a full URL
+    # (or an anchor in the README itself).
+    $readmePath = Join-Path $work 'README.md'
+    if (Test-Path $readmePath) {
+        $readme = Get-Content -Raw $readmePath
+        foreach ($match in [regex]::Matches($readme, '\]\(\s*<?([^)\s>]+)')) {
+            $target = $match.Groups[1].Value
+            if ($target -notmatch '^(https?://|#)') { $failures.Add("README has a relative link or image: $target") }
+        }
+        foreach ($match in [regex]::Matches($readme, '<img[^>]*\ssrc\s*=\s*["'']([^"'']+)')) {
+            $target = $match.Groups[1].Value
+            if ($target -notmatch '^https?://') { $failures.Add("README has a relative image: $target") }
+        }
+    }
+    if ($m.icon -ne 'LockFob.png' -or -not (Test-Path (Join-Path $work 'LockFob.png'))) { $failures.Add('package icon LockFob.png missing') }
     if ($m.repository.url -ne 'https://github.com/Allied-Bits-Ltd/LockFob' -or $m.repository.type -ne 'git') { $failures.Add('repository info wrong') }
     $groups = @{}
     foreach ($g in $m.dependencies.group) { $groups[$g.targetFramework] = @($g.dependency | Where-Object { $_ } | ForEach-Object { $_.id } | Sort-Object) }

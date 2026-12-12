@@ -10,6 +10,7 @@
     <Description>Asynchronous locks for .NET: AsyncLock, AsyncKeyedLock, AsyncReaderWriterLock and ReentrantAsyncLock, with FIFO fairness, cancellation, timeouts and TimeProvider support.</Description>
     <PackageTags>async;lock;mutex;semaphore;keyed;reader-writer;reentrant;concurrency</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>LockFob.png</PackageIcon>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
@@ -27,6 +28,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\LockFob.png" Pack="true" PackagePath="\" />
     <InternalsVisibleTo Include="LockFob.Tests" Key="$(LockFobPublicKey)" />
     <InternalsVisibleTo Include="LockFob.Tests.Hooks" Key="$(LockFobPublicKey)" />
     <InternalsVisibleTo Include="LockFob.Benchmarks" Key="$(LockFobPublicKey)" />
