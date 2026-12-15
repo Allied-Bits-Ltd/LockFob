@@ -164,6 +164,9 @@ Notes:
 - `.github/workflows/ci.yml`: unit tests on Windows, Linux x64/arm64 and macOS; Native AOT smoke; pack check (unsigned,
   never published); host-application jobs per OS. Actions are pinned to commit SHAs. CI has no secrets and never
   signs or publishes.
+- `.github/dependabot.yml`: weekly NuGet and GitHub Actions update PRs with a 14-day cooldown, grouped by purpose
+  (a change to the two `netstandard2.0` runtime dependencies is its own PR: it alters the package's dependency range).
+  Dependabot PRs go through the same CI and the same "merge only on the owner's OK" rule as any other PR.
 - Host test steps have a 15-minute step timeout below the 30-minute job limit so a hang still uploads its evidence.
 - On macOS CI, Mac Catalyst and iOS are skipped until the runner's Xcode is new enough, and Android always (no nested
   virtualization). The allow-list is in `build/test-hosts.ps1` with evidence comments.
