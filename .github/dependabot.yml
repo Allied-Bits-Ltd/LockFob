@@ -1,0 +1,58 @@
+# Dependency updates. Version updates wait two weeks after a release (cooldown), so a broken or withdrawn release is
+# usually caught before it reaches a pull request; security updates are not delayed.
+# Dependabot only opens pull requests; nothing is merged automatically.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: build
+    groups:
+      # The only packages the shipped library depends on (netstandard2.0 only). A change here changes the dependency
+      # range of the NuGet package, so it gets its own pull request and a deliberate review.
+      netstandard-runtime:
+        patterns:
+          - "System.Threading.Tasks.Extensions"
+          - "Microsoft.Bcl.TimeProvider"
+      analyzers:
+        patterns:
+          - "Microsoft.CodeAnalysis.*"
+      test-tools:
+        patterns:
+          - "xunit*"
+          - "Microsoft.NET.Test.Sdk"
+          - "Microsoft.NETFramework.ReferenceAssemblies"
+          - "Microsoft.Extensions.TimeProvider.Testing"
+          - "CsCheck"
+      # Coyote and its test package must stay on the same version.
+      coyote:
+        patterns:
+          - "Microsoft.Coyote*"
+      # Packages of the host-application tests (tests/hosts/*).
+      host-frameworks:
+        patterns:
+          - "Microsoft.Extensions.Hosting*"
+          - "Microsoft.AspNetCore.*"
+      # Benchmarks only: the baselines LockFob is compared with. Updating them changes published comparison numbers.
+      benchmarks:
+        patterns:
+          - "BenchmarkDotNet*"
+          - "Nito.AsyncEx.*"
+          - "DotNext.*"
+          - "AsyncKeyedLock"
+          - "NeoSmart.AsyncLock"
+
+  # Actions are pinned to commit SHAs with the version in a trailing comment; Dependabot updates both.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: ci
